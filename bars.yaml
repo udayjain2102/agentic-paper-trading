@@ -1,0 +1,54 @@
+# Hypothesis pipeline — hand-edited, read-only to the dashboard.
+#
+# stage: idea | spec | backtest | forward | judged | retired
+# spec: doc path for the written spec (may not exist on every branch)
+# judge_date: ISO date the record is judged against its bar (optional)
+# bar: where the pass/fail bar is written (README anchor or doc path + commit)
+# evidence: links/paths that justify the stage — a stage advances only by a
+#           commit that cites them.
+
+entries:
+  - id: mean_reversion_real
+    stage: forward
+    judge_date: 2027-02-02
+    bar: README.md#the-bar-written-down-2026-09-03
+    evidence:
+      - journal/forward/mean_reversion_real/
+  - id: agent
+    stage: forward
+    judge_date: 2027-02-02
+    bar: README.md#the-bar-written-down-2026-09-03
+    evidence:
+      - journal/forward/agent/
+  - id: agent_ctx
+    stage: forward
+    judge_date: 2027-03-02
+    bar: README.md#the-bar-written-down-2026-09-03
+    evidence:
+      - journal/forward/agent_ctx/
+  - id: mean_reversion
+    stage: forward
+    bar: continuity record only — no bar, not judged
+    evidence:
+      - journal/forward/mean_reversion/
+  - id: text_signal
+    stage: spec
+    spec: docs/superpowers/specs/2026-11-22-text-signal-model-design.md
+    evidence:
+      - spec on branch (not yet on main)
+  - id: model
+    stage: retired
+    evidence:
+      - PR #76
+  - id: agent_open
+    stage: retired
+    evidence:
+      - PR #76
+  - id: agent_v2
+    stage: retired
+    evidence:
+      - PR #76
+  - id: momentum
+    stage: retired
+    evidence:
+      - PR #76

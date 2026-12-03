@@ -49,7 +49,7 @@ The four records exist on purpose, on different cost/fill bases:
 | `src/rhagent/paper_run.py` | The guardrail-gated daily order tick: target positions → `strategy_runner` → `executor` → `MockBroker`, state in `paper_account`, audit in `journal`. |
 | `src/rhagent/broker.py` | `MockBroker` / `McpBroker` — `paper_run.py` only ever constructs `MockBroker`; `McpBroker` has no caller. |
 | `src/rhagent/mcp_session.py` | Connects to the Robinhood MCP (streamable HTTP). Used for data, not orders. |
-| `scripts/make_dashboard.py` | Renders the four records, today's run and health to a static HTML page, deployed to Vercel by CI. |
+| `scripts/make_dashboard.py` | Renders the judged records, hypothesis pipeline, ledger and health to a static HTML page, deployed to Vercel by CI. `--private` adds the local-only Tickets tab. |
 | `scripts/golden_replay.py` | Replays the four judged records on a frozen bar set with a stub agent and writes their outputs for hashing (`tests/test_golden_replay.py`). |
 | `config.yaml` | Guardrail limits, model config, and the locked-in strategy preset. |
 
@@ -183,6 +183,41 @@ lower bound below zero; the agent had 18 days at -1.56%. Neither would pass
 today. That is the point of writing it now.
 
 Longer reasoning behind this ladder: the 2026-07-16 audit (git history).
+
+## Dashboard
+
+`scripts/make_dashboard.py` renders one self-contained HTML page (no external
+fetches). CI runs exactly
+
+```bash
+PYTHONPATH=src python scripts/make_dashboard.py --out site/index.html
+```
+
+and deploys the result to a public URL. The **public build is an allowlist**:
+it contains only aggregates computed from `journal/forward/*/returns.csv` and
+`pos_*.csv`, `run.json`, the price cache (`--data-dir`, default `data/`),
+`bars.yaml` and `experiments/results.jsonl`. It never reads `agent_memory.md`,
+`decisions.jsonl`, `paper_orders.jsonl` or `paper_account.json`.
+
+```bash
+# local only — adds the Tickets tab (decision tickets, order tickets,
+# agent memory/lessons). Never wire --private into CI.
+PYTHONPATH=src python scripts/make_dashboard.py --private --out .tmp/private.html
+```
+
+What the Overview tab shows:
+
+- A staleness banner: last scored session, the latest bar in the price cache,
+  and how many weekday sessions behind today that is (red past 2).
+- The four judged records with their bar criteria evaluated provisionally
+  (MET/SHORT — judgment happens on the judge date), a days meter projected to
+  the judge date, shared-day head-to-head comparisons, and the excluded-day
+  rate for the agent records.
+- The hypothesis pipeline, read from `bars.yaml` at the repo root. It is
+  hand-edited; the dashboard only reads it, and a stage advances only by a
+  commit citing evidence.
+- The experiments ledger summary (runs recorded, how many have a bootstrap
+  Sharpe CI lower bound above zero) and a short activity log.
 
 ## Safety
 
