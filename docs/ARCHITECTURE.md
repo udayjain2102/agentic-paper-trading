@@ -14,11 +14,11 @@ the guardrail funnel today:
    a broker order, only a position size for its own paper track.
 2. **The quant strategy pipeline** — the locked strategy (`mean_reversion`,
    `config.yaml`) is what `paper_run.py`'s scheduled tick turns into orders
-   and routes through `OrderExecutor → guardrails` (§3) before
+   and routes through `OrderExecutor → guardrails` (§2) before
    `broker.place_order` — which is always `MockBroker` (see the README's
    "Safety" section).
 
-The code-enforced funnel in §3 is real and exercised daily, but it sits on
+The code-enforced funnel in §2 is real and exercised daily, but it sits on
 the quant-strategy path only, not the LLM agent's.
 
 ---
@@ -33,7 +33,7 @@ Both engines satisfy the same `DecisionEngine` Protocol —
 `target` in `{-1, 0, +1}`, a `reason`, and a `status` (`"ok"` or `"failed"`).
 Neither proposes a broker order; they propose a *position*.
 
-- **`StrategyEngine`** wraps a rule-based `Strategy` (§1b) and returns
+- **`StrategyEngine`** wraps a rule-based `Strategy` (`strategies/`, §1b) and returns
   `strat.target(history)` with `strat.signal(history).iloc[-1]` as conviction.
 - **`AgentEngine`** asks Nemotron (`nvidia/nemotron-3.5-super-vl-120b-a12b` via
   NVIDIA's OpenAI-compatible API; the third decider: the 49b original reached end of life on
@@ -50,46 +50,7 @@ Neither proposes a broker order; they propose a *position*.
   `current_pos` with `status="failed"`. `complete(prompt) -> str` is an
   injectable seam, so tests never hit the API.
 
-### 1b. The rule-based strategies (`strategies/`)
-
-Every strategy implements one contract (`strategies/base.py`):
-
-- `positions(bars) -> Series` in `{-1, 0, +1}` — the target position, obeying the
-  **no-lookahead invariant**: the position at day *t* uses only data up to and
-  including day *t*.
-- `signal(bars) -> Series` — a *continuous* score where higher = more bullish on
-  the forward return. This is what the factor/IC math evaluates.
-- `target(bars) -> float` — just *today's* position (the last value). The base
-  default is `positions(bars).iloc[-1]`; a strategy whose last value is
-  independent of the earlier ones may override it with a cheaper single-step
-  computation. `StrategyEngine.decide` calls `target`.
-
-| Strategy            | Signal                                                       | Position rule                                                                   |   |           |
-| ------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------- | - | --------- |
-| **mean\_reversion** | `-z`, where `z = (close − rollmean)/rollstd` over `lookback` | long when `z < −entry`, exit to flat when `z ≥ −exit` (hysteresis avoids churn) |   |           |
-| **momentum**        | `close.pct_change(lookback)` (trailing return)               | `sign(trailing return)`                                                         |   |           |
-
-`momentum` survives only as a cheap test fixture; `linreg` was deleted on
-2026-09-03 (git history).
-
-`clamp_short` maps any `-1` to `0` unless shorting is explicitly enabled. **The
-rule-based strategies are long-only**: `config.yaml`'s locked preset (mean
-reversion) is the long-only bake-off winner, and the paper-trade CLI exposes no
-short toggle for it. The LLM agent is different: `AgentEngine.__init__` still
-defaults `allow_short=False` (`engine.py:134`), but `config.yaml`'s `agent.allow_short:
-true` is passed explicitly at every production `AgentEngine(...)` construction
-site (`forward.py`'s `_positions` and `tick_and_reflect`), so the agent runs
-with shorting enabled today — a change from earlier, when every production
-call site omitted the kwarg and every production decision was long-only
-long-or-flat. `config.yaml`'s `agent.use_lessons` (default `false`) is the
-matching knob for the lessons text fed into the prompt: when false, `forward.py`
-passes `lessons=""` instead of `memory.read_memory()`. When true, the prompt
-gets exactly one thing: the current block in `journal/agent_memory.md`. The
-backtest sentence from `learn.lessons_from_runs()` (frozen since 2026-07-15,
-"avoid holding=long setups", the other half of the all-flat cause) is no
-longer part of the forward prompt at all; only the `papertrade` CLI uses it. A run can sweep the whole cached universe at once with `--symbols all`.
-
-### 1c. The trade setup — the live preset
+### 1b. The trade setup — the live preset
 
 The shipped configuration (`config.yaml`) is **mean\_reversion with params: {}
 (all defaults), the conviction overlay, long-only, over the 65-name universe.**
@@ -113,7 +74,7 @@ negative) the position is **held, not cut** — that is the strategy's thesis an
 its tail risk. The only loss backstop is the portfolio-level kill switch below, and
 it exists only on the live-order path, not in the paper forward record.
 
-**Conviction gate (overlay.py, applied on the eval + forward path).** Of the raw
+**Conviction gate (`overlay.apply_conviction`, applied on the forward path).** Of the raw
 long entries, only the higher-conviction ones are taken: an entry is vetoed unless
 `|signal|` (= `−z`) strictly exceeds the **60th percentile** (`pctile = 0.60`) of that
 symbol's own `|signal|` over the trailing **120 bars** (`window = 120`).
@@ -122,7 +83,7 @@ symbol's own `|signal|` over the trailing **120 bars** (`window = 120`).
 (1 bp); paper P\&L is scaled to a `notional` of $10,000; the forward record equal-
 weights the per-name net returns across the universe.
 
-**Live-execution guardrails (guardrails.py, §3 — apply only when actually placing
+**Live-execution guardrails (guardrails.py, §2 — apply only when actually placing
 orders, LIVE=true; they do not touch the paper record).** These are the real
 "when to stop" limits:
 
@@ -138,22 +99,32 @@ orders, LIVE=true; they do not touch the paper record).** These are the real
 These are deliberately conservative starter values (`config.yaml` says "tighten
 before going live").
 
+### 1c. The four forward records
+
+`scripts/paper_cron.sh` ticks exactly four records, each a
+`python -m rhagent.forward` call writing `journal/forward/<eval_id>/`:
+
+| Record | Engine | Cost / fill |
+|---|---|---|
+| `mean_reversion` | `StrategyEngine` (locked preset) | 1 bp / `close` |
+| `mean_reversion_real` | `StrategyEngine` (locked preset) | 7 bp / `next_open` |
+| `agent` | `AgentEngine` (control) | `config.yaml` |
+| `agent_ctx` | `AgentEngine` with `--market-context` (SPY 1d/5d, breadth, momentum rank in every prompt) | `config.yaml` |
+
+`config.yaml`'s `agent.allow_short` (default `true`) and `agent.use_lessons`
+(default `false`) are passed at every production `AgentEngine` construction
+(`forward._build_agent`). When `use_lessons` is true the prompt gets exactly
+one thing: the current block in `journal/agent_memory.md`.
+
+`tests/test_golden_replay.py` pins all four: it replays them through
+`rhagent.forward` on seeded synthetic bars with a deterministic stub agent and
+compares the SHA-256 of every output file to
+`tests/fixtures/golden_replay_hashes.json`. `scripts/golden_replay.py` runs
+the same replay on a real cache.
+
 ---
 
-## 2. The math (removed 2026-09-03)
-
-The offline cross-sectional IC/ICIR research pipeline (`factor/`, `search/`,
-`gate/`: rank-IC, ICIR, half-life, Bonferroni and deflated-Sharpe gates, a
-locked OOS split) was deleted on 2026-09-03. Its one real-data verdict was
-`viable: 0`; nothing on the scheduled path imported it; it had not run since
-July. The code and its full write-up are in git history before that date.
-What remains of the grading math is `backtest.py` (net returns, Sharpe, max
-drawdown, hit rate) and `evaluate_robust.py` (fold Sharpe, bootstrap CI,
-deflated Sharpe on realized paper-trade returns), described under Loop D.
-
----
-
-## 3. How it decides (the safety funnel)
+## 2. How it decides (the safety funnel)
 
 Every *order* passes through the same gauntlet — and today only the quant
 strategy path produces orders (see the top of this doc; the LLM agent writes
@@ -217,94 +188,16 @@ unconditionally, so this path never reaches a real broker regardless of
 
 ---
 
-## 4. How it improves
+## 3. The forward track record (`forward.py`, `refresh.py`, `memory.py`)
 
-Improvement happens **offline, on the quant side**, in three nested loops that
-get progressively stricter about "is this edge real?". Nothing here can touch
-live trading until it survives all of them and is manually pasted into
-`config.yaml`.
-
-### Loops A and B — parameter search and OOS gate (removed 2026-09-03)
-
-Deleted with the `factor/`, `search/` and `gate/` packages (§2). The locked
-preset in `config.yaml` was chosen by Loop C's bake-off, not by these.
-
-### Loop C — Event-driven paper-trade & failure analysis (`papertrade.py`, `evaluate.py`)
-
-Where a surviving strategy meets bar-by-bar reality and its *failures* get
-diagnosed. `PaperTrader` steps a `DecisionEngine` through history one bar at a
-time (never peeking ahead), turning each position change into a discrete,
-ID-stamped trade written to an append-only ledger (`journal/papertrade/{run_id}/`).
-
-Two seams keep it extensible without touching the loop: bars come from a
-`MarketSource`, fills from a `FillModel`. **These two seams are the world-model
-hook** (§5).
-
-The payoff is `evaluate.py`:
-
-- **Aggregate scorecard** — win rate, avg win/loss, profit factor, total return,
-  Sharpe, max drawdown, avg holding period. Return metrics reuse
-  `backtest.result_from_returns`, so paper-trade and vectorized numbers agree.
-- **Failure buckets** — *where do the losses concentrate?* At entry, each trade
-  records cheap lookahead-free features (20-day vol, overnight gap, 5-day trend).
-  Losses are then attributed across dimensions (vol regime, gap direction,
-  holding length, symbol, side) and ranked by **loss share**. This is the
-  feedback signal: it tells you the edge dies in, say, high-vol down-gaps, which
-  points at the next parameter or filter to change.
-- **compare command** — rank every paper-trade run side by side. The same
-  numbers render as a self-contained HTML dashboard (`scripts/make_dashboard.py`):
-  an all-runs index (per run: trades, won/lost counts, net P\&L, total return,
-  Sharpe, max DD) where clicking a run id opens *only* that run's full detail
-  (scorecard, equity curve, ledger, failure buckets) — native CSS `:target`, no
-  JavaScript.
-
-### Loop D — Learning from losses: decision overlays (`overlay.py`, `evaluate_robust.py`)
-
-Loops A–C *judge* strategies; Loop D lets one **adapt to its own realized
-losses** without retraining. A single seam sits between the strategy's raw target
-and the position actually taken — `StrategyEngine.decide` produces a target and a
-per-bar `conviction` (the continuous `signal()` value), and an `Overlay.adjust`
-gets the last say:
-
-```javascript
-final_target = overlay.adjust(symbol, history, decision, closed_trades)
-```
-
-`closed_trades` is the ledger of trades that closed **strictly before** today's
-bar — the seam snapshots it once per bar, before any of that bar's own closes, so
-the same **no-lookahead invariant** holds as everywhere else. Return `0` to veto,
-a fraction to down-size, or the raw target to pass through. The baseline is an
-`IdentityOverlay` (a `--overlay none` run is byte-identical to no overlay at all).
-One overlay survives:
-
-- **ConvictionGate** — vetoes entries whose `|conviction|` is below a rolling
-  percentile of that symbol's own past convictions (trade-level noise filter).
-
-Two other variants (BucketFilter, a loss-bucket veto; WinProbGate, a logit
-win-probability gate) were baked off against it, lost, and were removed in the
-2026-07-17 cleanup; they live in git history.
-
-Because these barely-profitable strategies live in the noise, the bake-off is
-judged by a **robust evaluator** (`evaluate_robust.py`), not a single Sharpe:
-per-fold Sharpe across rolling windows, a **bootstrap 95% CI** on the per-bar net
-returns, and a **deflated Sharpe** that penalizes for the number of variants
-tried (penalizes for the number of variants tried).
-A variant "beats baseline" only if its CI lower bound clears the *same
-engine+universe* baseline's Sharpe. This renders as a bake-off panel on the
-dashboard. Empirically so far: the conviction gate lifts point Sharpe \~5×
-(0.11 → 0.56) but its CI still spans zero — **nothing clears the noise band**,
-which is the honest, expected outcome at this data scale.
-
-### Loop E — The forward track record (`forward.py`, `refresh.py`)
-
-Loops A–D score strategies on *history*. Loop E builds the one thing a backtest
+A backtest scores a strategy on *history*. `forward.py` builds the one thing a backtest
 cannot: a **genuine out-of-sample record that accrues going forward**. `forward.py`
 ticks once per trading day, computing the configured strategy's (conviction-gated)
 net return for each newly-realized day and appending it to a single growing record
 under `journal/forward/<eval_id>/`, in the same format `evaluate.py` and the
 dashboard already read. It is **anchored** at first run — the curve reflects the
 go-forward period, not backfilled history — and reuses `backtest.net_returns`, so
-forward numbers match the ranking path exactly.
+forward numbers match a backtest exactly.
 
 - **Fully-realized-day guard.** `net_returns` records a day's return at its *entry*
   date (the position on day *t* earns *t→t+1*), so a day is trustworthy only once
@@ -313,10 +206,9 @@ forward numbers match the ranking path exactly.
   ticking mid-update would otherwise bake in a thin partial-day mean. A corollary:
   one chronically-missing name would freeze the record — which is why the dead XOM
   listing was dropped (universe is 65 names).
-- **Conviction on the forward path.** The bar-by-bar `ConvictionGate` (Loop D) has an
-  exact vectorized twin, `overlay.apply_conviction` (proven bit-identical); the
-  forward path applies it whenever `strategy.overlay == "conviction"`, so the
-  go-forward record uses the same gate the bake-off crowned.
+- **Conviction on the forward path.** `overlay.apply_conviction` is the
+  vectorized form of the bar-by-bar `ConvictionGate` (tested bit-identical); the
+  forward path applies it whenever `strategy.overlay == "conviction"`.
 - **Exclusion rule for the agent engine.** `_agent_positions` decides every
   symbol for a bar via `decide_all` (one call per symbol, §1a) and freezes each verdict
   to `eval_dir/pos_<sym>.csv` (columns `date,pos,status`). A date is dropped
@@ -359,69 +251,7 @@ This record is the evidence the promotion decision (below) waits on: it is what 
 
 ---
 
-## The improvement flow, end to end
-
-Loop C's paper-trade bake-off picks a candidate; Loop D's robust evaluator
-says whether it beat baseline outside the noise band; Loop E's forward record
-is the only evidence that counts. Promotion is a human pasting a config block
-and, one day, flipping `LIVE=true` — every guardrail in §3 still stands
-between that config and a real order. The system never auto-promotes.
-
----
-
-## 5. The world model
-
-**Status: the current code ships the seams, not the world model itself.** The
-world model is a planned set of extensions, each of which plugs into a seam that
-already exists — so none requires rewriting the harness.
-
-The hook is the paper-trade loop's two Protocols (`papertrade.py`): the loop
-consumes bars through a `MarketSource` and prices orders through a `FillModel`,
-and knows nothing else about where either comes from. Today those are
-`HistoricalSource` (real cached bars) and `CloseFill` (perfect fill at the
-close). Swapping them turns real-history replay into a full world model. The
-roadmap (from the design spec, in order):
-
-1. **Synthetic price paths** — a `MarketSource` that *generates* bar frames
-   instead of reading history: start with block-bootstrap of real returns,
-   upgrade to GARCH/regime models. Enables Monte-Carlo robustness over thousands
-   of scenarios rather than one real path. Must be validated against real-data
-   statistics before its evaluations are trusted.
-2. **Market impact** — a `FillModel` where the agent's own orders move the fill
-   price (slippage/impact), for honest evaluation at size.
-3. **Counterfactual replay** — re-run the deterministic loop from a saved state,
-   overriding one decision, to branch the timeline ("what if we'd held at trade
-   \#7"). Relies on the loop's determinism guarantee.
-4. **Agent mental model** — a running belief state maintained inside a future
-   `AgentEngine`, shipping with the LLM-through-the-loop integration.
-
-The loop was built event-driven (not vectorized like `backtest.py`) specifically
-so these can attach. `backtest.py` stays the fast ranking path; the paper-trade
-loop is the slow, honest, world-model-ready path.
-
----
-
-## 6. Noise reduction
-
-Separating a real edge from noise is the *purpose* of the whole quant side, so
-the mechanisms are spread across the layers on purpose — defense in depth against
-fooling yourself. Collected in one place:
-
-| Mechanism                           | Where                          | What noise it removes                                                                                                                                                                            |
-| ----------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Hysteresis** (entry ≠ exit)       | `mean_reversion.py`            | avoids churning in/out around a single threshold — trade-level noise                                                                                                                             |
-| **Turnover cost** (`cost_bps`)      | `backtest.py`, `papertrade.py` | charges every position flip, so a "signal" that only looks good gross gets penalized for thrashing                                                                                               |
-| **Failure buckets**                 | `evaluate.py`                  | separates *where* losses concentrate (a regime) from random scatter, so you fix a cause instead of overfitting to individual losers                                                              |
-| **ConvictionGate** (overlay)        | `overlay.py`                   | drops entries whose signal is below a rolling percentile of its own history — trades only the high-conviction subset, so coin-flip entries stop diluting the edge                                |
-| **Robust bake-off evaluator**       | `evaluate_robust.py`           | judges a paper-trade variant by fold-Sharpe + bootstrap 95% CI + deflated Sharpe, not one number — a variant only "wins" if its CI lower bound clears baseline, so a lucky window can't crown it |
-| **Fully-realized-day guard**        | `forward.py`                   | the forward record admits a day only once every universe name has settled the next bar, so a half-updated cache can't inject a thin partial-day mean that misrepresents the basket               |
-
-The throughline: at every layer the system assumes an apparent edge is noise
-until it clears a bar, and it makes the bar *higher* the more you searched.
-
----
-
-## 7. Known weak points
+## 4. Known weak points
 
 Named here so nobody has to rediscover them.
 
@@ -439,7 +269,3 @@ Named here so nobody has to rediscover them.
   outage still starves the record of days without raising anywhere except a
   decisions.jsonl scan.
 - **The universe is survivorship-selected**: today's mega-caps, chosen recently.
-- **The world model was never built.** `MarketSource`/`FillModel` (§5) are
-  the seams it would attach to; synthetic price paths, market impact and
-  counterfactual replay are all unimplemented. Do not read the seams as a
-  feature.

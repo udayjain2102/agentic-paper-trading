@@ -35,17 +35,22 @@ The four records exist on purpose, on different cost/fill bases:
 
 | File | Role |
 |------|------|
-| `scripts/paper_cron.sh` | **The real scheduled entry point** — refresh, three forward ticks, guardrail-gated `paper_run` tick, state push. |
+| `scripts/paper_cron.sh` | **The real scheduled entry point** — refresh, the four forward ticks above, guardrail-gated `paper_run` tick, state push. |
 | `src/rhagent/refresh.py` | Historical bars: Yahoo by default, RH MCP if secrets are set. Cached to `data/*.csv`. |
-| `src/rhagent/forward.py` | Ticks the forward paper-trade records the scheduled run and dashboard read from. |
+| `src/rhagent/forward.py` | Ticks the four forward paper-trade records the scheduled run and dashboard read from. |
+| `src/rhagent/memory.py` | The agent's one-block lessons file and the post-tick reflection that rewrites it. |
 | `src/rhagent/engine.py` | The two decision engines: `StrategyEngine` (rules) and `AgentEngine` (LLM). |
 | `src/rhagent/backtest.py` | `net_returns` — the one place a position series becomes a return series. |
 | `src/rhagent/evaluate.py` | Scorecard, failure buckets, SPY benchmark. |
-| `src/rhagent/strategies/` | Rule-based strategies: mean-reversion (the locked preset) and momentum (kept as a cheap test fixture). |
+| `src/rhagent/evaluate_robust.py` | Fold Sharpe, bootstrap Sharpe CI (the judgment command below), deflated Sharpe. |
+| `src/rhagent/overlay.py` | `apply_conviction` — the conviction gate on the forward path. |
+| `src/rhagent/strategies/` | The rule-based strategy: mean-reversion (the locked preset). |
 | `src/rhagent/guardrails.py` | Pure, exhaustively-tested safety checks, called on every `paper_run` tick (see Safety). |
+| `src/rhagent/paper_run.py` | The guardrail-gated daily order tick: target positions → `strategy_runner` → `executor` → `MockBroker`, state in `paper_account`, audit in `journal`. |
 | `src/rhagent/broker.py` | `MockBroker` / `McpBroker` — `paper_run.py` only ever constructs `MockBroker`; `McpBroker` has no caller. |
 | `src/rhagent/mcp_session.py` | Connects to the Robinhood MCP (streamable HTTP). Used for data, not orders. |
-| `scripts/make_dashboard.py` | Renders the record to a static HTML page, deployed to Vercel by CI. |
+| `scripts/make_dashboard.py` | Renders the four records, today's run and health to a static HTML page, deployed to Vercel by CI. |
+| `scripts/golden_replay.py` | Replays the four judged records on a frozen bar set with a stub agent and writes their outputs for hashing (`tests/test_golden_replay.py`). |
 | `config.yaml` | Guardrail limits, model config, and the locked-in strategy preset. |
 
 Full detail — every module, flag and known weak point — is in
@@ -62,9 +67,9 @@ cp .env.example .env   # then fill in NVIDIA_API_KEY (needed for the LLM agent p
 ## How a strategy is graded
 
 The scorecard (win rate, avg win/loss, profit factor, Sharpe, max drawdown)
-and failure buckets (`rhagent.evaluate`), plus the robust bake-off (fold
-Sharpe + bootstrap CI + deflated Sharpe, `rhagent.evaluate_robust`), are the
-tools used to grade a strategy against backtests. They are **not** yet
+and failure buckets (`rhagent.evaluate`), plus fold Sharpe, bootstrap CI and
+deflated Sharpe (`rhagent.evaluate_robust`), are the tools used to grade a
+record. They are **not** yet
 confirmed against the live forward paper-trade record: as of this writing
 that record (`origin/paper-state`) holds 10, 6, and 2 realized return-days
 across its three tracked strategies, and all three `trades.jsonl` files are
@@ -75,8 +80,10 @@ was the 2026-07-16 audit, now in git history only.
 
 The offline IC/ICIR research pipeline (`factor/`, `search/`, `gate/`) was
 deleted on 2026-09-03: its one real-data verdict was `viable: 0`, nothing on
-the scheduled path imported it, and it had not run since July. It lives in
-git history before that date.
+the scheduled path imported it, and it had not run since July. The `model`,
+`agent_open` and `agent_v2` records, the batch replay harness
+(`papertrade.py`, `learn.py`) and the `momentum` strategy were retired later.
+All of it lives in git history.
 
 ## The road to real money
 
@@ -207,6 +214,13 @@ The guardrails are covered exhaustively (every rejection path), and
 `paper_run.run()` path: it asserts zero real orders are placed, rejected
 orders never reach the broker, the `HALT` file and daily-loss kill switch
 both stop execution, and positions persist across runs.
+`tests/test_golden_replay.py` pins the four judged records: it replays them
+through `rhagent.forward` on seeded synthetic bars with a deterministic stub
+agent and asserts the SHA-256 of every output file against
+`tests/fixtures/golden_replay_hashes.json`. A changed hash means a judged
+record changed. To check against real cached bars, run
+`PYTHONPATH=src python scripts/golden_replay.py --data-dir data --out /tmp/golden`
+on two checkouts and diff the two `hashes.json` files.
 CI (`.github/workflows/tests.yml`) runs this suite on every push and PR; the
 daily paper run also runs it first and fails fast if it doesn't pass.
 
@@ -214,6 +228,6 @@ daily paper run also runs it first and fails fast if it doesn't pass.
 
 Options, crypto, real-time streaming. The only UI is the static dashboard
 `scripts/make_dashboard.py` generates. The rule-based strategies are
-long-only (bake-off winner, `config.yaml`). The LLM agent's `allow_short` is a
+long-only (`config.yaml`). The LLM agent's `allow_short` is a
 config knob (`config.yaml: agent.allow_short`, default `true`) — shorting is
 not blanket out of scope there.

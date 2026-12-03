@@ -1,6 +1,6 @@
 """Evaluation over paper-trade ledgers.
 
-Pure functions over the files PaperTrader writes: the per-trade ledger, the
+Pure functions over a run directory (returns.csv, trades.jsonl): the per-trade ledger, the
 aggregate scorecard, failure buckets (where do losses concentrate), and the
 run-to-run comparison. Return metrics reuse backtest.result_from_returns so
 the numbers match the vectorized path.
