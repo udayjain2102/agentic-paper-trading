@@ -308,6 +308,55 @@ def test_notion_test_failure_prefixes_every_text(nn, monkeypatch):
     assert _comment_text(api.calls[2]).lstrip().startswith("[test] 🚨")
 
 
+def test_notion_test_success_never_touches_real_alerts(nn, monkeypatch):
+    """A success smoke test must not close a REAL open alert row."""
+    module, api = nn
+    _env(monkeypatch, EVENT_NAME="workflow_dispatch",
+         NOTION_TEST="success", RUN_URL=RUN_URL)
+    real_calls = api.calls
+
+    def fake_api(method, path, payload=None):
+        real_calls.append({"method": method, "path": path,
+                           "payload": copy.deepcopy(payload)})
+        if path.startswith("/data_sources/"):
+            key = payload["filter"]["and"][0]["rich_text"]["equals"]
+            # Only the real key would return the real open alert.
+            return {"results": [{"id": "real-alert-id"}]
+                    if key == "daily-paper-run" else []}
+        return {}
+
+    monkeypatch.setattr(module, "api", fake_api)
+    assert module.main() == 0
+    query = [c for c in real_calls
+             if c["path"].startswith("/data_sources/")][0]
+    assert query["payload"]["filter"]["and"][0]["rich_text"]["equals"] == \
+        "daily-paper-run-test"
+    # No Done-patch (or any write) against the real alert row; the pinned
+    # run-thread Latest-update PATCH is expected and unrelated.
+    assert not [c for c in real_calls
+                if c["method"] == "PATCH"
+                and c["path"] == "/pages/real-alert-id"]
+    assert not [c for c in real_calls
+                if c["method"] == "POST" and c["path"] == "/comments"
+                and c["payload"]["parent"]["page_id"] == "real-alert-id"]
+
+
+def test_notion_test_failure_uses_test_key(nn, monkeypatch):
+    module, api = nn
+    _env(monkeypatch, EVENT_NAME="workflow_dispatch",
+         NOTION_TEST="failure", RUN_URL=RUN_URL)
+    api.responses = [_query_response(), {"id": "test-alert-id"}]
+
+    assert module.main() == 0
+    query = [c for c in api.calls
+             if c["path"].startswith("/data_sources/")][0]
+    assert query["payload"]["filter"]["and"][0]["rich_text"]["equals"] == \
+        "daily-paper-run-test"
+    props = api.calls[1]["payload"]["properties"]
+    assert props["CI event key"]["rich_text"][0]["text"]["content"] == \
+        "daily-paper-run-test"
+
+
 # ---------------------------------------------------------------------------
 # run url fallback (item 6)
 # ---------------------------------------------------------------------------

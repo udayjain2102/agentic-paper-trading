@@ -90,8 +90,9 @@ Setup: add a `NOTION_TOKEN` repo secret (Notion integration token with access
 to the Threads data source and the project page). Without it the step prints a
 note and exits 0. To prove the bridge live on demand: **Actions →
 paper-run-alert → Run workflow** and pick `notion_test = success` or
-`failure` — every Notion message gets a `[test]` prefix and nothing else
-changes (the issue logic is untouched).
+`failure` — every Notion message gets a `[test]` prefix, test runs use the
+separate `daily-paper-run-test` CI event key so they can never touch a real
+alert row, and nothing else changes (the issue logic is untouched).
 
 ## Notes
 

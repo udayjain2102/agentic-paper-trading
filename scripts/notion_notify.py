@@ -380,6 +380,7 @@ def _run_url():
 
 
 def run():
+    global CI_EVENT_KEY
     token = os.environ.get("NOTION_TOKEN")
     if not token:
         print("NOTION_TOKEN not set -- skipping Notion mirror")
@@ -387,6 +388,10 @@ def run():
 
     test = os.environ.get("NOTION_TEST") or "none"
     prefix = "[test] " if test != "none" else ""
+    if test != "none":
+        # Test runs get their own CI event key so they can never open,
+        # comment on, or close a real daily-paper-run alert row.
+        CI_EVENT_KEY = "daily-paper-run-test"
     event = os.environ.get("EVENT_NAME") or ""
     conclusion = os.environ.get("CONCLUSION") or ""
     run_url = _run_url()
