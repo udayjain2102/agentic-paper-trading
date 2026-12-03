@@ -117,24 +117,35 @@ def _rejected_order_count(journal_path: Path = Path("journal/paper_orders.jsonl"
     return n
 
 
+def _empty_leg() -> dict:
+    return {"symbols": [], "days": 0, "ret": 0.0, "pnl": 0.0, "notional": 10_000.0,
+            "costBps": None, "fillMode": None,
+            "spy": {"return": 0.0, "start": None, "end": None, "n_days": 0}}
+
+
+def _leg_basis(meta: dict) -> dict:
+    if meta.get("cost_bps") is None:
+        return {"costBps": None, "fillMode": meta.get("fill_mode")}
+    return {"costBps": float(meta["cost_bps"]), "fillMode": meta.get("fill_mode", "close")}
+
+
 def _forward_leg(eval_dir: Path) -> dict:
     """One forward track (agent / baseline / honest-fill baseline).
 
     fill_mode is a newer field than cost_bps, so older run.json files fall back
-    to "close" — the fill every record used before fill_mode was written.
+    to "close" — the fill every record used before fill_mode was written. With
+    no cost_bps on record, cost and fill are None and the page says "unknown".
     """
     if not ((eval_dir / "run.json").exists() and (eval_dir / "returns.csv").exists()):
-        return {"symbols": [], "days": 0, "ret": 0.0, "pnl": 0.0, "notional": 10_000.0,
-                "costBps": 0.0, "fillMode": "close",
-                "spy": {"return": 0.0, "start": None, "end": None, "n_days": 0}}
+        meta = json.loads((eval_dir / "run.json").read_text()) if (eval_dir / "run.json").exists() else {}
+        return {**_empty_leg(), **_leg_basis(meta)}
     meta, trades, net = load_run(eval_dir)
     a = aggregate(trades, net)
     notional = float(meta.get("notional", 10_000.0))
     return {
         "symbols": meta.get("symbols", []), "days": len(net), "ret": a["total_return"],
         "pnl": notional * a["total_return"], "notional": notional,
-        "costBps": float(meta.get("cost_bps", 0.0)),
-        "fillMode": meta.get("fill_mode", "close"), "spy": spy_benchmark(net.index),
+        **_leg_basis(meta), "spy": spy_benchmark(net.index),
     }
 
 
@@ -424,7 +435,17 @@ def _build_data(journal: Path) -> dict:
     cfg = load_config()
     forward_dir = journal / "forward"
     g = cfg.limits
-    memory = read_memory(journal / "agent_memory.md")
+    health: list = []
+    memory = _safe(health, "reflections", "", read_memory, journal / "agent_memory.md")
+    rejected = _safe(health, "rejectedOrders", None, _rejected_order_count,
+                     journal / "paper_orders.jsonl")
+    forward = {leg: _safe(health, f"forward.{leg}", _empty_leg(), _forward_leg, forward_dir / rid)
+               for leg, rid in (("agent", "agent"), ("baseline", "mean_reversion"),
+                                ("real", "mean_reversion_real"))}
+    sections = _new_sections(journal, cfg, Path("data"), datetime.now(timezone.utc))
+    sections["health"] += health
+    sections["healthLevel"] = max((h["level"] for h in sections["health"]),
+                                  key=_LEVELS.index, default="ok")
 
     return {
         "updated": f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC}",
@@ -442,17 +463,13 @@ def _build_data(journal: Path) -> dict:
             # regardless of this flag (see the "NO LIVE ORDER PATH" badge).
             "live": not cfg.dry_run,
             "halt": HALT_FILE.exists(), "model": cfg.agent.model,
-            "rejectedOrders": _rejected_order_count(journal / "paper_orders.jsonl"),
+            "rejectedOrders": rejected,
         },
-        "forward": {
-            "agent": _forward_leg(forward_dir / "agent"),
-            "baseline": _forward_leg(forward_dir / "mean_reversion"),
-            "real": _forward_leg(forward_dir / "mean_reversion_real"),
-        },
+        "forward": forward,
         "runbook": [list(x) for x in _RUNBOOK],
         "reflections": memory.split("\n## ")[1:][-3:] if memory else [],
         "actionsUrl": _ACTIONS_URL,
-        **_new_sections(journal, cfg, Path("data"), datetime.now(timezone.utc)),
+        **sections,
     }
 
 
@@ -648,7 +665,7 @@ function renderVerdict() {
     badge = agent.pnl > base.pnl ? 'AGENT LEADS' : base.pnl > agent.pnl ? 'BASELINE LEADS' : 'TIED';
     note = `Forward P&L over the tracked window: ${badge.toLowerCase()}.`;
   }
-  const fill = leg => `${leg.fillMode === 'next_open' ? 'next-open' : 'same-close'} fill @ ${leg.costBps}bp`;
+  const fill = leg => `${leg.fillMode === 'next_open' ? 'next-open' : leg.fillMode === 'close' ? 'same-close' : 'unknown'} fill @ ${leg.costBps == null ? 'unknown cost' : leg.costBps + 'bp'}`;
   const sub = leg => `${leg.days} day(s) · bal ${money(leg.notional + leg.pnl, 0)} · net ${pct(leg.ret)} · ${universe(leg.symbols)} · ${fill(leg)}`;
   const spyLine = leg => leg.spy && leg.spy.start
     ? `SPY buy&amp;hold ${leg.spy.start}→${leg.spy.end}: <b style="color:var(--fg)">${pct(leg.spy.return)}</b>`
@@ -680,7 +697,7 @@ function renderGuardrails() {
     ['new positions / run', g.max_new_positions_per_run], ['orders / run', g.max_orders_per_run],
     ['daily realized-loss kill', money(g.daily_loss_limit_usd, 0)],
     // real, journaled count -- never a hardcoded number.
-    ['order rejections (all-time)', String(g.rejectedOrders)],
+    ['order rejections (all-time)', g.rejectedOrders == null ? 'unknown' : String(g.rejectedOrders)],
     ['model', g.model.split('/').pop(), true],
   ].map(([k, v, small]) => tile(v, k, 'var(--up)', small)).join('');
 }

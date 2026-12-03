@@ -383,3 +383,40 @@ def test_health_decision_failures_last_30d(tmp_path):
         {"date": "2026-07-02", "symbol": "B", "status": "ok"})
     lv = _levels(mod._chk_decisions(fwd, NOW.date()))
     assert lv == {"decisions:agent": "warn", "decisions:agent_ctx": "bad"}
+
+
+def test_build_data_degrades_on_truncated_jsonl_and_bad_utf8(tmp_path, monkeypatch):
+    mod = _dashboard_module()
+    shutil.copy(Path(__file__).resolve().parents[1] / "config.yaml", tmp_path / "config.yaml")
+    monkeypatch.chdir(tmp_path)
+    journal = Path("journal")
+    _write_run(journal / "forward" / "mean_reversion")
+    (journal / "paper_orders.jsonl").write_text(
+        json.dumps({"event": "order_rejected"}) + "\n" + '{"event": "order_rej')
+    (journal / "agent_memory.md").write_bytes(b"## 2026-07-01\n\xff\xfe- lesson\n")
+    data = mod._build_data(journal)
+    assert data["guardrails"]["rejectedOrders"] is None
+    assert data["reflections"] == []
+    assert data["forward"]["baseline"]["days"] == 1
+    built = {h["id"] for h in data["health"]}
+    assert {"build:rejectedOrders", "build:reflections"} <= built
+    assert data["healthLevel"] != "ok"
+    json.dumps(data)
+
+
+def test_forward_leg_basis_comes_from_metadata_or_is_unknown(tmp_path):
+    mod = _dashboard_module()
+    snap = tmp_path / "agent"
+    snap.mkdir()
+    (snap / "run.json").write_text(json.dumps({"cost_bps": 7.0, "fill_mode": "next_open"}))
+    leg = mod._forward_leg(snap)
+    assert (leg["days"], leg["costBps"], leg["fillMode"]) == (0, 7.0, "next_open")
+    none = mod._forward_leg(tmp_path / "absent")
+    assert (none["costBps"], none["fillMode"]) == (None, None)
+    bare = tmp_path / "bare"
+    _write_run(bare)
+    meta = json.loads((bare / "run.json").read_text())
+    del meta["cost_bps"]
+    (bare / "run.json").write_text(json.dumps(meta))
+    assert (mod._forward_leg(bare)["costBps"], mod._forward_leg(bare)["fillMode"]) == (None, None)
+    assert "unknown cost" in mod._TEMPLATE
