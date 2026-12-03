@@ -234,22 +234,6 @@ def test_today_agents_counts_and_changes(tmp_path):
     assert mod._today_agents(tmp_path / "nothing") == []
 
 
-def test_today_open_newest_line_or_none(tmp_path):
-    mod = _dashboard_module()
-    fwd = tmp_path / "forward"
-    assert mod._today_open(fwd) is None
-    _jl(fwd / "agent_open" / "decisions.jsonl",
-        {"date": "2026-07-01", "status": "failed", "fail": "old"},
-        {"date": "2026-07-02", "status": "ok", "scan_date": "2026-07-01", "n_floor": 900,
-         "screens": [{"feature": "z20", "order": "lowest", "n": 5}], "screen_reason": "dips",
-         "candidates": 7, "positions": [{"symbol": "ZZ", "target": 1, "reason": "cheap"}],
-         "reason": "one name"})
-    o = mod._today_open(fwd)
-    assert (o["date"], o["status"], o["scanDate"], o["nFloor"], o["candidates"]) == ("2026-07-02", "ok", "2026-07-01", 900, 7)
-    assert o["positions"] == [{"symbol": "ZZ", "target": 1, "reason": "cheap"}]
-    assert o["screenReason"] == "dips" and o["reason"] == "one name" and o["fail"] is None
-
-
 def test_today_rule_enter_exit_held(tmp_path, monkeypatch):
     mod = _dashboard_module()
     idx = pd.to_datetime(["2026-07-01", "2026-07-02"])
@@ -325,10 +309,9 @@ def _levels(items):
 def test_health_record_freshness_levels():
     mod = _dashboard_module()
     lv = _levels(mod._chk_records([_rec("a", 0), _rec("b", 1), _rec("c", 3), _rec("d", 4),
-                                  _rec("e", missing=True), _rec("agent_open", missing=True),
-                                  _rec("f", behind=None)]))
+                                  _rec("e", missing=True), _rec("f", behind=None)]))
     assert lv == {"record:a": "ok", "record:b": "warn", "record:c": "warn", "record:d": "bad",
-                  "record:e": "bad", "record:agent_open": "warn", "record:f": "warn"}
+                  "record:e": "bad", "record:f": "warn"}
 
 
 def test_health_outage_both_ways(tmp_path):
@@ -340,22 +323,6 @@ def test_health_outage_both_ways(tmp_path):
         {"date": "2026-07-02", "symbol": "A", "status": "failed"},
         {"date": "2026-07-02", "symbol": "B", "status": "ok"})
     assert _levels(mod._chk_outage(tmp_path)) == {"outage:agent": "bad", "outage:agent_ctx": "ok"}
-
-
-def test_health_agent_open_failure_and_stuck(tmp_path):
-    mod = _dashboard_module()
-    eval_dir, data = tmp_path / "forward" / "agent_open", tmp_path / "data"
-    _jl(eval_dir / "decisions.jsonl", {"date": "2026-06-20", "status": "ok"})
-    (eval_dir / "positions.csv").write_text("date,symbol,pos,status\n2026-06-20,ZZ,1,ok\n")
-    _returns(tmp_path / "forward", "agent_open", [])
-    ok_open = {"date": "2026-07-05", "status": "ok", "fail": None}
-    assert mod._chk_open(tmp_path / "x", None, data, NOW) == []
-    items = mod._chk_open(tmp_path / "forward", ok_open, data, NOW)
-    assert _levels(items) == {"open:decision": "ok", "open:stuck": "warn"}
-    assert "2026-06-20" in items[1]["detail"] and "ZZ" in items[1]["detail"]
-    _jl(tmp_path / "y" / "agent_open" / "decisions.jsonl", {"date": "2026-07-05", "status": "ok"})
-    bad = mod._chk_open(tmp_path / "y", {"date": "2026-07-05", "status": "failed", "fail": "HTTP 500"}, data, NOW)
-    assert bad[0]["level"] == "bad" and "HTTP 500" in bad[0]["detail"]
 
 
 def test_health_memory_and_data_rules():
@@ -383,10 +350,10 @@ def test_new_sections_on_partial_state_and_level_is_worst(tmp_path):
     _returns(journal / "forward", "mean_reversion_real", [0.01, 0.0, 0.0, 0.0, 0.0])
     out = mod._new_sections(journal / "papertrade", _stub_cfg(), tmp_path / "data", NOW)
     assert out["asOf"] == "2026-07-06"
-    assert [r["id"] for r in out["records"]] == ["mean_reversion_real", "mean_reversion", "agent", "agent_ctx", "agent_open"]
-    assert out["healthLevel"] == "bad"      # four records missing
+    assert [r["id"] for r in out["records"]] == ["mean_reversion_real", "mean_reversion", "agent", "agent_ctx"]
+    assert out["healthLevel"] == "bad"      # three records missing
     assert _levels(out["health"])["record:mean_reversion_real"] == "ok"
-    assert out["today"]["date"] == "2026-07-06" and out["today"]["open"] is None
+    assert out["today"]["date"] == "2026-07-06" and "open" not in out["today"]
 
 
 def test_corrupt_inputs_give_empty_values_and_health_not_exceptions(tmp_path):
@@ -395,7 +362,7 @@ def test_corrupt_inputs_give_empty_values_and_health_not_exceptions(tmp_path):
     fwd = journal / "forward"
     data.mkdir()
     (data / "SPY.csv").write_text("not,a\ncsv at all\n\x00\x01")
-    for rid in ("mean_reversion_real", "agent", "agent_ctx", "agent_open"):
+    for rid in ("mean_reversion_real", "agent", "agent_ctx"):
         (fwd / rid).mkdir(parents=True)
         (fwd / rid / "returns.csv").write_text("garbage\n\x00")
         (fwd / rid / "decisions.jsonl").write_text('{"date": "2026-07-01", "sy')   # truncated line
@@ -406,11 +373,11 @@ def test_corrupt_inputs_give_empty_values_and_health_not_exceptions(tmp_path):
     out = mod._new_sections(journal / "papertrade", _stub_cfg(), data, NOW)
     assert out["asOf"] is None
     assert all(r["missing"] for r in out["records"])
-    assert out["today"]["open"] is None and out["today"]["agents"] == []
+    assert out["today"]["agents"] == []
     assert out["today"]["rule"] is None and out["today"]["paper"] is None
     assert out["memory"] == {"date": None, "bullets": [], "legacy": False, "archiveEntries": 0}
     built = {h["id"] for h in out["health"] if h["id"].startswith("build:")}
-    assert {"build:asOf", "build:record:agent", "build:today.open", "build:today.agents",
+    assert {"build:asOf", "build:record:agent", "build:today.agents",
             "build:today.rule", "build:today.paper", "build:memory"} <= built
     assert out["healthLevel"] == "bad"
 
@@ -472,8 +439,5 @@ def test_health_decision_failures_last_30d(tmp_path):
         {"date": "2026-07-01", "symbol": "A", "status": "failed"},
         {"date": "2026-07-02", "symbol": "A", "status": "failed"},
         {"date": "2026-07-02", "symbol": "B", "status": "ok"})
-    _jl(fwd / "agent_open" / "decisions.jsonl",
-        {"date": "2026-07-03", "status": "ok"})
     lv = _levels(mod._chk_decisions(fwd, NOW.date()))
-    assert lv == {"decisions:agent": "warn", "decisions:agent_ctx": "bad",
-                  "decisions:agent_open": "ok"}
+    assert lv == {"decisions:agent": "warn", "decisions:agent_ctx": "bad"}

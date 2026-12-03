@@ -16,8 +16,8 @@ and its shape is unchanged). Floats are raw (the page formats them); dates are
 below AND an entry in `health` (level "warn", id "build:<key>"); it never raises.
 
   asOf         str | null          date of the newest bar in data/SPY.csv.
-  records      list[Record], always 5, in order: mean_reversion_real,
-               mean_reversion, agent, agent_ctx, agent_open. Record =
+  records      list[Record], always 4, in order: mean_reversion_real,
+               mean_reversion, agent, agent_ctx. Record =
                {id: str, label: str, kind: "rule"|"agent", basis: str, note: str,
                 missing: bool,   # true: returns.csv absent, empty or unreadable
                 days: int|null, start: str|null, end: str|null,
@@ -29,15 +29,11 @@ below AND an entry in `health` (level "warn", id "build:<key>"); it never raises
                 behind: int|null,          # SPY bars after `end`, minus 1, floor 0; null if no SPY data
                 curve: {dates: [str], equity: [float]},   # equity[0] = 1 + first net
                 decisions: {ok: int, failed: int} | null}
-               decisions: agent kinds only; final status per (date, symbol)
-               (agent_open: per date); a row with no status (legacy) counts as neither.
+               decisions: agent kinds only; final status per (date, symbol);
+               a row with no status (legacy) counts as neither.
                null for rule kinds. A missing record has every nullable field null,
                curve {dates: [], equity: []}, decisions null.
   today        {date: str|null,    # = asOf
-                open: {date, status, scanDate, nFloor, screens: [..],
-                       screenReason, candidates, positions: [{symbol, target, reason}],
-                       reason, fail} | null,   # null until agent_open has decided a day;
-                       # scalars absent from the log line are null, lists are []
                 agents: [{id, date: str, long: int, short: int, flat: int, failed: int,
                           changes: [{symbol, from: float, to: float, reason: str|null}]}],
                        # ids agent, agent_ctx in that order; [] on failure; a record
@@ -92,13 +88,16 @@ from rhagent.data import get_bars  # noqa: E402
 from rhagent.features import flatten_trades  # noqa: E402
 from rhagent.forward import _agent_outage, _latest_decisions, _positions  # noqa: E402
 from rhagent.memory import archive_path, read_memory  # noqa: E402
-from rhagent.open_universe import _rows, _stuck  # noqa: E402
 
 HALT_FILE = Path("HALT")
 
 # GitHub renders this badge live, so the static page shows CI state with no JS.
 _ACTIONS_URL = ("https://github.com/udayjain2102/papertrading-model-"
                 "/actions/workflows/daily-paper-run.yml")
+
+def _rows(path: Path) -> list[dict]:
+    return [json.loads(x) for x in path.read_text().splitlines() if x.strip()] if path.exists() else []
+
 
 _RUNBOOK = [
     ("daily forward tick", "PYTHONPATH=src .venv/bin/python -m rhagent.forward"),
@@ -281,8 +280,6 @@ _RECORDS = [  # (id, label, kind, basis, note)
      "A language model picks long, short or flat for each stock on a fixed list every day."),
     ("agent_ctx", "Agent + market context", "agent", "7 bp · next-open fill",
      "The same agent, also shown a market-context block (SPY moves, breadth, momentum rank)."),
-    ("agent_open", "Agent, no stock list", "agent", "7 bp · next-open fill",
-     "The agent screens a daily scan of the wider market and picks its own names."),
 ]
 
 
@@ -303,11 +300,8 @@ def _spy_dates(data_dir: Path) -> list:
     return sorted(pd.read_csv(path, parse_dates=["date"])["date"])
 
 
-def _decision_counts(eval_dir: Path, per_date: bool) -> dict:
-    if per_date:  # agent_open decides one day at a time; the last row for a date wins
-        latest = {r["date"]: r for r in _rows(eval_dir / "decisions.jsonl")}
-    else:
-        latest = _latest_decisions(eval_dir)
+def _decision_counts(eval_dir: Path) -> dict:
+    latest = _latest_decisions(eval_dir)
     status = [r.get("status") for r in latest.values()]
     return {"ok": status.count("ok"), "failed": sum(s not in ("ok", None) for s in status)}
 
@@ -343,22 +337,9 @@ def _record(spec: tuple, forward_dir: Path, spy_dates: list, data_dir: Path) -> 
         "behind": max(0, sum(d > end for d in spy_dates) - 1) if spy_dates else None,
         "curve": {"dates": [str(d)[:10] for d in net.index],
                   "equity": [float(v) for v in (1.0 + net).cumprod()]},
-        "decisions": _decision_counts(eval_dir, spec[0] == "agent_open") if spec[2] == "agent" else None,
+        "decisions": _decision_counts(eval_dir) if spec[2] == "agent" else None,
     })
     return out
-
-
-def _today_open(forward_dir: Path) -> dict | None:
-    rows = _rows(forward_dir / "agent_open" / "decisions.jsonl")
-    if not rows:
-        return None
-    r = rows[-1]
-    return {"date": r.get("date"), "status": r.get("status"), "scanDate": r.get("scan_date"),
-            "nFloor": r.get("n_floor"), "screens": r.get("screens") or [],
-            "screenReason": r.get("screen_reason"), "candidates": r.get("candidates"),
-            "positions": [{"symbol": p.get("symbol"), "target": p.get("target"), "reason": p.get("reason")}
-                          for p in r.get("positions") or []],
-            "reason": r.get("reason"), "fail": r.get("fail")}
 
 
 def _today_agent(forward_dir: Path, rid: str) -> dict | None:
@@ -461,9 +442,8 @@ def _chk_records(records: list) -> list:
     for r in records:
         rid, b = r["id"], r["behind"]
         if r["missing"]:
-            lvl = "warn" if rid == "agent_open" else "bad"
-            why = "starts on the next scheduled run" if rid == "agent_open" else "no returns recorded"
-            out.append(_item(f"record:{rid}", lvl, f"{r['label']}: no record", why))
+            out.append(_item(f"record:{rid}", "bad", f"{r['label']}: no record",
+                             "no returns recorded"))
         elif b is None:
             out.append(_item(f"record:{rid}", "warn", f"{r['label']}: freshness unknown",
                              "no SPY bars to compare against"))
@@ -486,22 +466,6 @@ def _chk_outage(forward_dir: Path) -> list:
     return out
 
 
-def _chk_open(forward_dir: Path, today_open: dict | None, data_dir: Path, now: datetime) -> list:
-    if today_open is None:
-        return []
-    failed = today_open["status"] == "failed"
-    out = [_item("open:decision", "bad" if failed else "ok",
-                 "agent_open: " + (f"newest decision failed ({today_open['date']})" if failed
-                                   else "newest decision ok"),
-                 str(today_open["fail"] or "") if failed else "")]
-    stuck = _stuck(forward_dir / "agent_open", data_dir / "open", now.replace(tzinfo=None))
-    if stuck:
-        out.append(_item("open:stuck", "warn", "agent_open: days unrealized for over 5 days",
-                         "; ".join(f"{d} (no bar after it for: {', '.join(m) or 'calendar'})"
-                                   for d, m in stuck.items())))
-    return out
-
-
 def _chk_decisions(forward_dir: Path, today) -> list:
     """Failed-decision share over the last 30 days, per agent record.
 
@@ -514,16 +478,11 @@ def _chk_decisions(forward_dir: Path, today) -> list:
     """
     since = (today - timedelta(days=30)).isoformat()
     out = []
-    for rid, per_date in (("agent", False), ("agent_ctx", False), ("agent_open", True)):
-        log = forward_dir / rid / "decisions.jsonl"
-        if not log.exists():
+    for rid in ("agent", "agent_ctx"):
+        if not (forward_dir / rid / "decisions.jsonl").exists():
             continue
-        if per_date:  # agent_open decides one day at a time; last row per date wins
-            latest = {r["date"]: r for r in _rows(log)}
-            rows = [r for d, r in latest.items() if d >= since]
-        else:
-            latest = _latest_decisions(forward_dir / rid)
-            rows = [r for (d, _s), r in latest.items() if d >= since]
+        latest = _latest_decisions(forward_dir / rid)
+        rows = [r for (d, _s), r in latest.items() if d >= since]
         ok = sum(r.get("status") == "ok" for r in rows)
         failed = sum(r.get("status") not in (None, "ok") for r in rows)
         total = ok + failed  # legacy rows (no status) count as neither
@@ -562,7 +521,6 @@ def _chk_data(as_of: str | None, now: datetime) -> list:
 def _health(records, today, memory, as_of, forward_dir, data_dir, now) -> list:
     agent = next(r for r in records if r["id"] == "agent")
     checks = {"records": lambda: _chk_records(records), "outage": lambda: _chk_outage(forward_dir),
-              "open": lambda: _chk_open(forward_dir, today["open"], data_dir, now),
               "decisions": lambda: _chk_decisions(forward_dir, now.date()),
               "memory": lambda: _chk_memory(memory, agent), "data": lambda: _chk_data(as_of, now)}
     out: list = []
@@ -579,7 +537,6 @@ def _new_sections(base_dir: Path, cfg, data_dir: Path, now: datetime) -> dict:
     records = [_safe(health, f"record:{spec[0]}", _empty_record(spec), _record, spec, forward_dir, spy, data_dir)
                for spec in _RECORDS]
     today = {"date": as_of,
-             "open": _safe(health, "today.open", None, _today_open, forward_dir),
              "agents": _safe(health, "today.agents", [], _today_agents, forward_dir),
              "rule": _safe(health, "today.rule", None, _today_rule, cfg, data_dir),
              "paper": _safe(health, "today.paper", None, _today_paper, journal)}
@@ -1256,16 +1213,6 @@ function renderToday() {
   const t = DATA.today || {};
   $('todaysub').textContent = t.date ? `as of ${t.date}` : '';
   const blocks = [];
-
-  const o = t.open;
-  blocks.push(todaySub('agent_open scan', !o ? '<span class="mu">no scan decision recorded yet</span>' : `
-    <div class="m" style="font-size:12px">${o.date ? esc(o.date) + ' · ' : ''}status
-      <b style="color:${o.status === 'ok' ? 'var(--up)' : 'var(--down)'}">${esc(o.status || '?')}</b>
-      ${o.scanDate ? ` · scan ${esc(o.scanDate)}` : ''}${o.nFloor != null ? ` · floor ${o.nFloor}` : ''}</div>
-    <div class="mu" style="font-size:11.5px;margin-top:4px">${esc(o.screenReason || '')}${o.screens && o.screens.length ? ' · screens: ' + o.screens.map(esc).join(', ') : ''}${o.candidates != null ? ` · ${o.candidates} candidates` : ''}</div>
-    ${o.fail ? `<div style="font-size:11.5px;color:var(--down);margin-top:4px">${esc(o.fail)}</div>` : ''}
-    <div style="margin-top:6px">${(o.positions || []).map(p =>
-      `<span class="pill" style="border-radius:6px;margin:0 4px 4px 0">${esc(p.symbol)} ${p.target > 0 ? '+' : p.target < 0 ? '−' : '·'}${p.reason ? ' ' + esc(p.reason) : ''}</span>`).join('') || '<span class="mu">no positions</span>'}</div>`));
 
   const agents = t.agents || [];
   blocks.push(todaySub('agents today', agents.length ? agents.map(a => `
