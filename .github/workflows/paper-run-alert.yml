@@ -1,0 +1,94 @@
+name: paper-run-alert
+
+# Failure alerting for daily-paper-run, moved out of the run itself: a step
+# inside the job races the 6h cancellation cap (every recent run was CANCELLED,
+# which `failure()` skips, so nothing ever alerted). Two independent triggers:
+#   1. workflow_run -- fires on ANY non-success conclusion, including cancelled.
+#      On success it closes the alert issue ("Recovered").
+#   2. schedule/dispatch -- dead-man's switch: if no successful daily run in
+#      the last 30h (78h on Mondays, to span the weekend), alert. This also
+#      catches the workflow never starting at all.
+# Both funnel into one open-or-comment issue labeled `paper-run-failure`.
+
+on:
+  workflow_run:
+    workflows: ["daily-paper-run"]
+    types: [completed]
+    branches: [main]
+  schedule:
+    # 20:37 UTC Mon-Fri, after the 11:17 UTC run plus its ~6h worst case.
+    # Off the hour: GitHub drops more scheduled runs at :00 under load.
+    - cron: "37 20 * * 1-5"
+  workflow_dispatch: {}
+
+permissions:
+  actions: read   # gh run list for the dead-man's switch
+  issues: write   # open/comment/close the paper-run-failure issue
+
+concurrency:
+  group: paper-run-alert
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: check run health and alert if needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+
+          # One open issue, labeled, reused across alerts so it cannot spam.
+          open_or_comment() {
+            gh label create paper-run-failure --force --color B60205 \
+              --description "daily-paper-run failed" >/dev/null 2>&1 || true
+            local n
+            n="$(gh issue list --label paper-run-failure --state open \
+              --json number -q '.[0].number // empty')"
+            if [ -n "$n" ]; then
+              gh issue comment "$n" --body "$1"
+            else
+              gh issue create --label paper-run-failure \
+                --title "daily-paper-run failing (since $(date -u +%F))" \
+                --body "$1"
+            fi
+          }
+
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            if [ "$CONCLUSION" != "success" ]; then
+              open_or_comment "daily-paper-run concluded '$CONCLUSION': $RUN_URL"
+            else
+              n="$(gh issue list --label paper-run-failure --state open \
+                --json number -q '.[0].number // empty')"
+              if [ -n "$n" ]; then
+                gh issue close "$n" --comment "Recovered: $RUN_URL"
+              fi
+            fi
+            exit 0
+          fi
+
+          # Dead-man's switch (schedule or workflow_dispatch). The daily run is
+          # Mon-Fri only, so the Monday check uses a 78h window -- Friday's last
+          # success is legitimately ~72h old by Monday 20:00 UTC, which would
+          # false-alarm under the 30h weekday window.
+          hours=30
+          if [ "$(date -u +%u)" = "1" ]; then hours=78; fi
+          cutoff=$(( $(date -u +%s) - hours * 3600 ))
+
+          last="$(gh run list --workflow daily-paper-run.yml --branch main \
+            --status success --limit 1 --json createdAt -q '.[0].createdAt // empty')"
+          if [ -z "$last" ]; then
+            open_or_comment "No successful daily-paper-run has ever completed (checked $(date -u +%F\ %T) UTC)"
+          else
+            last_epoch="$(date -u -d "$last" +%s)"
+            if [ "$last_epoch" -lt "$cutoff" ]; then
+              open_or_comment "No successful daily-paper-run since $last (>${hours}h ago; checked $(date -u +%F\ %T) UTC)"
+            else
+              echo "OK: last successful daily-paper-run was $last"
+            fi
+          fi
