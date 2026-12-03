@@ -216,11 +216,18 @@ orders never reach the broker, the `HALT` file and daily-loss kill switch
 both stop execution, and positions persist across runs.
 `tests/test_golden_replay.py` pins the four judged records: it replays them
 through `rhagent.forward` on seeded synthetic bars with a deterministic stub
-agent and asserts the SHA-256 of every output file against
-`tests/fixtures/golden_replay_hashes.json`. A changed hash means a judged
-record changed. To check against real cached bars, run
-`PYTHONPATH=src python scripts/golden_replay.py --data-dir data --out /tmp/golden`
-on two checkouts and diff the two `hashes.json` files.
+agent and asserts SHA-256 hashes against
+`tests/fixtures/golden_replay_hashes.json`. Per record it hashes `returns.csv`,
+`pos_*.csv`, `decisions.jsonl`, `run.json` and `trades.jsonl`, plus the
+reflection memory files the agent records write. The stub sees the full
+request, including the system message and request settings. A changed hash
+means a judged record changed. To check against real cached bars, run it on two
+checkouts with two different output dirs (each run wipes its `--out`), then
+diff the two `hashes.json` files:
+`PYTHONPATH=src python scripts/golden_replay.py --data-dir data --out /tmp/golden-main`
+on main, and
+`PYTHONPATH=src python scripts/golden_replay.py --data-dir data --out /tmp/golden-branch`
+on the branch.
 CI (`.github/workflows/tests.yml`) runs this suite on every push and PR; the
 daily paper run also runs it first and fails fast if it doesn't pass.
 
