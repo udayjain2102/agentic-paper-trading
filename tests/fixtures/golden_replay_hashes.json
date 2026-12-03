@@ -1,0 +1,23 @@
+{
+  "_synthetic_data": "4bbb0fa1f1a3b0289f2b2aed67958ac838faf7641ab23c49b96d0bbe6dcd5297",
+  "outputs": {
+    "agent/decisions.jsonl": "d4c6814bf860660b7cee8dce2979b0d5dcc4a02a3748c7272a48012585e8cd49",
+    "agent/pos_AAA.csv": "a0059b155bf09669f94d0170931a2a202887f63a21b79d2f8e4000cd5008e30d",
+    "agent/pos_BBB.csv": "791bd3367222696d8c4bd724bdc3645dd5c5b94512aa05cf3b15c0583e09b614",
+    "agent/pos_CCC.csv": "f20f7a10b277d3b7f9ee8e1b4eeafab3dfb1aa6078c045cbf1592622b284a1b0",
+    "agent/pos_DDD.csv": "4d14aee1806e9a2fffaf4529e30632a9df7556bfd6b5a9abd8e547f80b2542f3",
+    "agent/pos_EEE.csv": "5ff56939ce127dec74e65b6bc39f292aa7afab61aeb8ae67a29b06807fe25e56",
+    "agent/pos_SPY.csv": "79b4f60d0a6bf4a8e65d57d68278bcd69fc9efbdfc746d4976c906dd09d83b66",
+    "agent/returns.csv": "534db09e61ebca87c073b361e409ee6b2c23e8cc60b99ec37a989097ef393bf0",
+    "agent_ctx/decisions.jsonl": "733c142ece68c0f996e229a3fe0a1ca42755cbe25671cd1035f464b763b13ae3",
+    "agent_ctx/pos_AAA.csv": "93bde00c8a1b863441deb4bcd3275f049363ee11f4b8639f8251f20bac9b6e7d",
+    "agent_ctx/pos_BBB.csv": "bfe86943e3545c70a4d38adb2375a02553fccd91815411c694c51c6d768adf44",
+    "agent_ctx/pos_CCC.csv": "78749577bfe4d13fb5532c1bd3a99df85049032d0cfa12d2e498da7fd3b73803",
+    "agent_ctx/pos_DDD.csv": "b0d26f2206e67adb822ee212ccd4efa066604361d27ef92d9036f4cf0dda1a83",
+    "agent_ctx/pos_EEE.csv": "86acf7e4ea8ccb782df83acd1f290d22c45730f5bb5ea4f3233305b0fa0b7d95",
+    "agent_ctx/pos_SPY.csv": "2cc1851cd4d0adf5063a0ac162c79daf0d00e34302ac257e3ec4e5509e0807b3",
+    "agent_ctx/returns.csv": "46bb1f97d376142c34a6fe91d4c954951b657f7da33220acbfd82d448e28b11d",
+    "mean_reversion/returns.csv": "204627c7893f1e608e11f763bb8ae9d4f790f4ff56a92bc3dd88b9fa80ba3d73",
+    "mean_reversion_real/returns.csv": "5bfa8eaccf8ba02f33b7486e6f940093bb865d1dbba3157e1ae0b6a476a896b3"
+  }
+}
