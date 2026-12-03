@@ -1,6 +1,7 @@
 """Golden replay of the four judged forward records on synthetic bars.
 
-The expected hashes were generated on main before the retirement cleanup. A
+The expected hashes were generated on a checkout of origin/main (1a39ee6), with
+main's code plus only this test and scripts/golden_replay.py. A
 mismatch means a judged record's output changed: revert the change, do not
 regenerate the fixture.
 """
@@ -59,3 +60,19 @@ def test_golden_replay_matches_fixture(tmp_path):
     expected = want["outputs_pandas3"] if pd.__version__.split(".")[0] == "3" else want["outputs"]
     assert set(got) == set(expected)
     assert got == expected
+
+
+def test_stub_reply_depends_on_system_message_and_request_settings():
+    reply = _load_script().make_stub("seed")
+    base = {"model": "m", "max_tokens": 10, "temperature": 0, "extra_body": None,
+            "messages": [{"role": "system", "content": "detailed thinking off"},
+                         {"role": "user", "content": "You are a trading agent deciding x"}]}
+    variants = [
+        {**base, "messages": [{"role": "system", "content": "other"}, base["messages"][1]]},
+        {**base, "temperature": 0.7},
+        {**base, "max_tokens": 11},
+        {**base, "model": "m2"},
+        {**base, "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}},
+    ]
+    first = reply(dict(base))
+    assert all(reply(v) != first for v in variants)

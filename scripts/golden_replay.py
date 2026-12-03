@@ -6,16 +6,23 @@ via `python -m rhagent.forward`), one tick per day with `today` fixed to that
 day's bar date. The bars are frozen: each tick sees only a byte-exact prefix of
 the source CSVs, copied into a scratch cache, and any attempt to fetch raises.
 
-The two agent records use a stub model at the nvidia_complete seam, so the
-prompt-building code still runs and a change to any prompt changes the stub's
-answer. The stub picks target -1/0/1 from sha256(seed + prompt), and fails
-about 1 call in 12 on its first sight of a prompt so the retry path is exercised.
+The two agent records stub the NVIDIA endpoint itself: openai.OpenAI is replaced
+by a fake client, so the real nvidia_complete still builds every request. The
+stub hashes the whole chat.completions.create request (model, max_tokens,
+temperature, extra_body, and every message including the system message), so a
+change to any prompt or request setting changes the stub's answer. It picks
+target -1/0/1 from sha256(seed + request), and fails about 1 call in 12 on its
+first sight of a request so the retry path is exercised.
 
-Writes <out>/<record>/{returns.csv,pos_*.csv,decisions.jsonl} and prints the
-sha256 of each, plus <out>/hashes.json. Run it on main and on a branch and diff
-the two hashes.json files: any difference means a judged record changed.
+Hashed, per record (<out>/<record>/): returns.csv, pos_*.csv, decisions.jsonl,
+run.json and trades.jsonl; plus the reflection memory each agent record writes,
+<out>/<record>_memory*.md. The sha256 of each is printed and written to
+<out>/hashes.json. Run it on main and on a branch, with two different --out dirs
+(each run wipes its --out), and diff the two hashes.json files: any difference
+means a judged record changed.
 
-    PYTHONPATH=src python scripts/golden_replay.py --data-dir data --out /tmp/golden
+    PYTHONPATH=src python scripts/golden_replay.py --data-dir data --out /tmp/golden-main
+    PYTHONPATH=src python scripts/golden_replay.py --data-dir data --out /tmp/golden-branch
 """
 
 from __future__ import annotations
@@ -30,6 +37,9 @@ import tempfile
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
+
+import openai
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
@@ -45,36 +55,49 @@ RECORDS = [
     ("agent", "agent", None, None, False),
     ("agent_ctx", "agent", None, None, True),
 ]
-HASHED = ("returns.csv", "pos_*.csv", "decisions.jsonl")
+HASHED = ("returns.csv", "pos_*.csv", "decisions.jsonl", "run.json", "trades.jsonl")
 
 
 def make_stub(seed: str = "golden"):
-    """A deterministic stand-in for nvidia_complete's complete(prompt)."""
+    """A deterministic stand-in for the chat endpoint: reply(request) -> text, where
+    request is the full chat.completions.create kwargs."""
     seen: set[str] = set()
 
-    def complete(prompt: str) -> str:
-        h = hashlib.sha256((seed + prompt).encode()).hexdigest()
+    def reply(request: dict) -> str:
+        prompt = request["messages"][-1]["content"]
+        key = json.dumps(request, sort_keys=True, default=str)
+        h = hashlib.sha256((seed + key).encode()).hexdigest()
         if prompt.startswith("You are reviewing your own"):
             return f"- stub lesson {h[:8]}"
-        first = prompt not in seen
-        seen.add(prompt)
+        first = key not in seen
+        seen.add(key)
         if first and int(h[8:12], 16) % 12 == 0:
             return "stub: no json here"
         target = int(h[:8], 16) % 3 - 1
         return json.dumps({"target": target, "reason": f"stub {h[:8]}"})
 
-    return complete
+    return reply
 
 
 @contextmanager
 def stub_model(seed: str = "golden"):
-    complete = make_stub(seed)
-    orig = _engine.nvidia_complete
-    _engine.nvidia_complete = lambda *a, **k: complete
+    reply = make_stub(seed)
+
+    def create(**request):
+        msg = SimpleNamespace(content=reply(request))
+        return SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=msg)],
+                               usage=SimpleNamespace(completion_tokens=0))
+
+    class FakeOpenAI:
+        def __init__(self, *a, **k):
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+
+    orig_client, orig_pace = openai.OpenAI, _engine._pace
+    openai.OpenAI, _engine._pace = FakeOpenAI, (lambda: None)
     try:
-        yield complete
+        yield reply
     finally:
-        _engine.nvidia_complete = orig
+        openai.OpenAI, _engine._pace = orig_client, orig_pace
 
 
 def _no_fetch(symbols, start, end):
@@ -149,6 +172,8 @@ def hashes(out_dir: str | Path) -> dict[str, str]:
         for pat in HASHED:
             for f in sorted((out_dir / eval_id).glob(pat)):
                 found[f"{eval_id}/{f.name}"] = hashlib.sha256(f.read_bytes()).hexdigest()
+        for f in sorted(out_dir.glob(f"{eval_id}_memory*.md")):
+            found[f.name] = hashlib.sha256(f.read_bytes()).hexdigest()
     return dict(sorted(found.items()))
 
 
