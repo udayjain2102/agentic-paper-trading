@@ -108,23 +108,42 @@ def html_to_text(s: str) -> str:
 
 _DOC = re.compile(r"<DOCUMENT>(.*?)</DOCUMENT>", re.S | re.I)
 _TYPE = re.compile(r"<TYPE>\s*([^\s<]+)", re.I)
+_FILENAME = re.compile(r"<FILENAME>\s*([^\s<]+)", re.I)
 _BODY = re.compile(r"<TEXT>(.*?)</TEXT>", re.S | re.I)
+
+# Only HTML/text documents carry readable filing text; anything else
+# (PDFs, images, spreadsheets) cleans to garbage.
+_TEXT_EXTS = {"", ".htm", ".html", ".txt"}
+
+
+def _readable_doc(filename: str) -> bool:
+    return Path(filename).suffix.lower() in _TEXT_EXTS
 
 
 def filing_text(cik: int, accession: str, urlopen=None) -> dict:
     raw = _get(FILING_URL.format(cik=cik, acc_nodash=accession.replace("-", ""),
                                  acc=accession), urlopen).decode("utf-8", "replace")
-    main = ex99 = ""
+    docs = []
     for doc in _DOC.findall(raw):
         t = _TYPE.search(doc)
         body = _BODY.search(doc)
         if not t or not body:
             continue
-        kind = t.group(1).upper()
-        if kind == "8-K" and not main:
-            main = html_to_text(body.group(1))
-        elif kind.startswith("EX-99") and not ex99:
-            ex99 = html_to_text(body.group(1))
+        fn = _FILENAME.search(doc)
+        docs.append((t.group(1).upper(), fn.group(1) if fn else "",
+                     body.group(1)))
+
+    def text_of(kind_pred) -> str:
+        for kind, filename, body in docs:
+            if kind_pred(kind) and _readable_doc(filename):
+                return html_to_text(body)
+        return ""
+
+    # EX-99.1 exactly wins; otherwise the first EX-99.1* variant. EX-99.2 and
+    # later exhibits are never the press release.
+    main = text_of(lambda k: k == "8-K")
+    ex99 = text_of(lambda k: k == "EX-99.1") or text_of(
+        lambda k: k.startswith("EX-99.1"))
     return {"main": main, "ex99": ex99}
 
 

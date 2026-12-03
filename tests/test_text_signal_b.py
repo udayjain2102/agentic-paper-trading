@@ -46,8 +46,31 @@ def test_learns_planted_word():
 def test_positions_window():
     days = pd.bdate_range("2024-01-01", periods=30)
     df = pd.DataFrame({"symbol": ["X"], "entry": [days[10]]}, index=["f1"])
-    pos = b.positions(df, pd.Series({"f1": 0.9}), 0.5, {"X": days, "Y": days})
+    pos, skipped = b.positions(df, pd.Series({"f1": 0.9}), 0.5,
+                               {"X": days, "Y": days})
     assert list(np.flatnonzero(pos["X"].to_numpy())) == [9, 10, 11, 12, 13]
-    assert pos["Y"].sum() == 0
+    assert pos["Y"].sum() == 0 and skipped == 0
     # below threshold: never held
-    assert b.positions(df, pd.Series({"f1": 0.1}), 0.5, {"X": days})["X"].sum() == 0
+    pos, _ = b.positions(df, pd.Series({"f1": 0.1}), 0.5, {"X": days})
+    assert pos["X"].sum() == 0
+
+
+def test_positions_skips_first_bar_never_clips():
+    days = pd.bdate_range("2024-01-01", periods=30)
+    df = pd.DataFrame({"symbol": ["X"], "entry": [days[0]]}, index=["f1"])
+    pos, skipped = b.positions(df, pd.Series({"f1": 0.9}), 0.5, {"X": days})
+    assert skipped == 1 and pos["X"].sum() == 0
+
+
+def test_daily_series_counts_both_fees():
+    # One filing, flat prices at 100, 7bp per side: the daily series must show
+    # exactly two costs -- entry (day before entry's open fill) and exit at
+    # label_end -- i.e. a total of 2 x 7bp = 0.0014 drag, nothing else.
+    days = pd.bdate_range("2024-01-01", periods=40)
+    bars = {"X": pd.DataFrame({"open": 100.0, "high": 100.0,
+                               "low": 100.0, "close": 100.0,
+                               "volume": 1.0}, index=days)}
+    df = pd.DataFrame({"symbol": ["X"], "entry": [days[10]],
+                       "label_end": [days[14]]}, index=["f1"])
+    net = b.daily_series(df, pd.Series({"f1": 0.9}), 0.5, bars)
+    assert net.sum() == pytest.approx(-0.0014, abs=1e-12)

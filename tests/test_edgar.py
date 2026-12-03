@@ -94,19 +94,71 @@ def test_html_to_text():
     assert edgar.html_to_text("<p>Revenue&nbsp;<b>up</b></p><script>x()</script>") == "Revenue up"
 
 
-def _submission(main_html: str, ex99_html: str | None) -> bytes:
-    docs = [f"<DOCUMENT>\n<TYPE>8-K\n<SEQUENCE>1\n<TEXT>\n{main_html}\n</TEXT>\n</DOCUMENT>"]
+def _doc(kind: str, filename: str, body_html: str) -> str:
+    return (f"<DOCUMENT>\n<TYPE>{kind}\n<SEQUENCE>1\n<FILENAME>{filename}\n"
+            f"<TEXT>\n{body_html}\n</TEXT>\n</DOCUMENT>")
+
+
+def _submission(main_html: str, ex99_html: str | None,
+                extra_docs: list[str] | None = None) -> bytes:
+    docs = [_doc("8-K", "form8k.htm", main_html)]
     if ex99_html is not None:
-        docs.append(f"<DOCUMENT>\n<TYPE>EX-99.1\n<SEQUENCE>2\n<TEXT>\n{ex99_html}\n</TEXT>\n</DOCUMENT>")
-    docs.append("<DOCUMENT>\n<TYPE>GRAPHIC\n<TEXT>\nbegin 644 x.jpg\nM____\n</TEXT>\n</DOCUMENT>")
+        docs.append(_doc("EX-99.1", "ex991.htm", ex99_html))
+    docs.append(_doc("GRAPHIC", "x.jpg", "begin 644 x.jpg\nM____"))
+    docs += extra_docs or []
     return ("<SEC-DOCUMENT>\n" + "\n".join(docs) + "\n</SEC-DOCUMENT>").encode()
 
 
+def _filing_url() -> str:
+    return edgar.FILING_URL.format(cik=5, acc_nodash="000000000000000001",
+                                   acc="0000000000-00-000001")
+
+
 def test_filing_text_splits_main_and_exhibit():
-    url = edgar.FILING_URL.format(cik=5, acc_nodash="000000000000000001", acc="0000000000-00-000001")
-    routes = {url: _submission("<p>Item 2.02</p>", "<p>Net sales rose</p>")}
+    routes = {_filing_url(): _submission("<p>Item 2.02</p>", "<p>Net sales rose</p>")}
     out = edgar.filing_text(5, "0000000000-00-000001", fake(routes))
     assert out == {"main": "Item 2.02", "ex99": "Net sales rose"}
+
+
+def test_filing_text_prefers_exact_99_1_over_later_exhibits():
+    # EX-99.2 appears BEFORE EX-99.1 in the document stream; 99.1 still wins,
+    # and a filing with only EX-99.2+ has no press release.
+    docs = "\n".join([
+        _doc("8-K", "form8k.htm", "<p>body</p>"),
+        _doc("EX-99.2", "ex992.htm", "<p>second exhibit</p>"),
+        _doc("EX-99.1", "ex991.htm", "<p>press release</p>"),
+    ])
+    raw = ("<SEC-DOCUMENT>\n" + docs + "\n</SEC-DOCUMENT>").encode()
+    assert edgar.filing_text(5, "0000000000-00-000001",
+                             fake({_filing_url(): raw}))["ex99"] == "press release"
+
+    docs = "\n".join([
+        _doc("8-K", "form8k.htm", "<p>body</p>"),
+        _doc("EX-99.2", "ex992.htm", "<p>second exhibit</p>"),
+    ])
+    raw = ("<SEC-DOCUMENT>\n" + docs + "\n</SEC-DOCUMENT>").encode()
+    assert edgar.filing_text(5, "0000000000-00-000001",
+                             fake({_filing_url(): raw}))["ex99"] == ""
+
+
+def test_filing_text_skips_non_text_documents():
+    # An EX-99.1 that is a PDF is not readable; an image 8-K body is not either.
+    docs = "\n".join([
+        _doc("8-K", "form8k.pdf", "<p>binary</p>"),
+        _doc("EX-99.1", "ex991.pdf", "<p>binary</p>"),
+        _doc("EX-99.1", "ex991b.htm", "<p>real release</p>"),
+    ])
+    raw = ("<SEC-DOCUMENT>\n" + docs + "\n</SEC-DOCUMENT>").encode()
+    out = edgar.filing_text(5, "0000000000-00-000001", fake({_filing_url(): raw}))
+    assert out == {"main": "", "ex99": "real release"}
+
+    docs = "\n".join([
+        _doc("8-K", "form8k.htm", "<p>body</p>"),
+        _doc("EX-99.1", "ex991.jpg", "<p>binary</p>"),
+    ])
+    raw = ("<SEC-DOCUMENT>\n" + docs + "\n</SEC-DOCUMENT>").encode()
+    out = edgar.filing_text(5, "0000000000-00-000001", fake({_filing_url(): raw}))
+    assert out == {"main": "body", "ex99": ""}
 
 
 def test_cache_skips_empty_and_existing(tmp_path):
