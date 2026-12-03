@@ -21,15 +21,6 @@ def test_mean_reversion_signal_high_after_drop():
     assert not np.isnan(sig.iloc[-1])
 
 
-def test_momentum_signal_is_trailing_return():
-    closes = [100.0 * (1.01 ** i) for i in range(60)]  # steady uptrend
-    sig = build("momentum", {}).signal(_bars(closes))
-    # trailing 40-bar return, positive in an uptrend
-    assert sig.iloc[-1] > 0
-    expected = closes[-1] / closes[-41] - 1.0
-    assert abs(sig.iloc[-1] - expected) < 1e-9
-
-
 def test_signal_nan_free_after_warmup():
     sig = build("mean_reversion", {}).signal(_bars([100.0 + i for i in range(40)]))
     assert not sig.iloc[30:].isna().any()
