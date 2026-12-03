@@ -1,9 +1,8 @@
 """Forward paper-trading tick: one call per trading day, P&L that accumulates.
 
-The batch harness (papertrade.py) re-replays a whole window; the runner has no
-P&L. Neither gives a *forward* track record. This does: each weekday after close
-it computes the configured strategy's net return for the newly-realized day and
-appends it to a single growing record under journal/forward/<eval_id>/, in the
+The paper runner (paper_run.py) has no P&L, so it gives no *forward* track
+record. This does: each weekday after close it computes the configured
+strategy's net return for the newly-realized day and appends it to a single growing record under journal/forward/<eval_id>/, in the
 same format evaluate.py / the dashboard already read.
 
 Anchored at first run so the curve reflects the go-forward period, not backfilled
@@ -222,7 +221,7 @@ def _build_agent(cfg, *, market_context: bool = False, memory_text: str | None =
     from .memory import read_memory
 
     # One source: the current block in journal/agent_memory.md. The backtest
-    # loss-bucket sentence (learn.lessons_from_runs) is no longer mixed in --
+    # loss-bucket sentence (the retired learn.lessons_from_runs) is no longer mixed in --
     # it is frozen at 2026-07-15 and is what drove the agent flat.
     if cfg.agent.use_lessons:
         lessons = read_memory() if memory_text is None else memory_text
@@ -248,7 +247,7 @@ def _positions(cfg, engine: str, bars: dict[str, pd.DataFrame],
     pos = {s: strat.positions(bars[s]) for s in cfg.strategy.universe}
     # Apply the configured decision overlay. Only the conviction gate is wired
     # into the forward path (it is a pure function of the signal, so it has an
-    # exact vectorized twin); other overlays need the bar-by-bar papertrade loop.
+    # exact vectorized twin).
     overlay = getattr(cfg.strategy, "overlay", "none")
     if overlay == "conviction":
         from .overlay import apply_conviction
@@ -257,7 +256,7 @@ def _positions(cfg, engine: str, bars: dict[str, pd.DataFrame],
     elif overlay not in ("none", ""):
         raise SystemExit(
             f"overlay {overlay!r} is not wired into the forward path "
-            "(only 'conviction' is; use papertrade.py for the others)"
+            "(only 'conviction' is)"
         )
     return pos, set()
 

@@ -1,41 +1,18 @@
-"""Decision overlays: a walk-forward layer between a strategy's raw target and
-the position actually taken. Each overlay sees only trades that closed on prior
-bars (`closed_trades`), so no overlay can peek at the future.
+"""The conviction overlay: a walk-forward gate between a strategy's raw target
+and the position actually taken. `apply_conviction` is the vectorized form the
+forward path uses; `ConvictionGate` is the bar-by-bar reference it must match.
 
-    final_target = overlay.adjust(symbol, history, decision, closed_trades)
-
-Return semantics: 0.0 vetoes the trade, a fraction downsizes it, and a value
-equal to decision.target passes it through unchanged.
+Return semantics: 0.0 vetoes the trade and a value equal to decision.target
+passes it through unchanged.
 """
 
 from __future__ import annotations
 
 import math
 from collections import defaultdict
-from typing import Protocol
 
 import numpy as np
 import pandas as pd
-
-from .engine import Decision
-
-
-class Overlay(Protocol):
-    name: str
-    def adjust(
-        self,
-        symbol: str,
-        history: pd.DataFrame,
-        decision: Decision,
-        closed_trades: pd.DataFrame,
-    ) -> float: ...
-
-
-class IdentityOverlay:
-    name = "none"
-
-    def adjust(self, symbol, history, decision, closed_trades) -> float:
-        return decision.target
 
 
 class ConvictionGate:
@@ -84,14 +61,3 @@ def apply_conviction(positions: pd.Series, signal: pd.Series,
     keep = keep.where(thr.notna(), other=True)   # cold start -> keep
     keep = keep.where(a.notna(), other=True)     # NaN signal -> pass through
     return positions.where(keep, other=0.0)
-
-
-# BucketFilter and WinProbGate (loss-bucket veto, logit win-probability gate)
-# lost the 2026-07 bake-off to ConvictionGate and were removed — see
-# the 2026-07-17 cleanup; they live in git history if ever needed again.
-def build_overlay(name: str) -> Overlay:
-    if name == "none":
-        return IdentityOverlay()
-    if name == "conviction":
-        return ConvictionGate()
-    raise KeyError(f"unknown overlay {name!r}")

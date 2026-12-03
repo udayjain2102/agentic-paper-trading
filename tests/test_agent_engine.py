@@ -1,4 +1,4 @@
-"""AgentEngine: fake-model unit tests + a papertrade integration run (no network)."""
+"""AgentEngine: fake-model unit tests (no network)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import pandas as pd
 
 from rhagent.engine import AgentEngine, Decision
-from rhagent.papertrade import PaperTrader
 
 
 def _hist(closes):
@@ -219,37 +218,6 @@ def test_timeout_is_distinguishable():
     assert d.target == 1.0
     assert "timeout" in d.reason
     assert d.status == "failed"
-
-
-class _Source:
-    def __init__(self, frames):
-        self._frames = frames
-
-    def bars(self):
-        return self._frames
-
-
-def test_integration_trades_written(tmp_path):
-    idx = pd.date_range("2024-01-01", periods=4, freq="D")
-    frames = {
-        "AAA": pd.DataFrame(
-            {"open": [10, 11, 12, 13], "high": [10, 11, 12, 13],
-             "low": [10, 11, 12, 13], "close": [10, 11, 12, 13]}, index=idx),
-        "BBB": pd.DataFrame(
-            {"open": [20, 19, 18, 17], "high": [20, 19, 18, 17],
-             "low": [20, 19, 18, 17], "close": [20, 19, 18, 17]}, index=idx),
-    }
-    fake = lambda p: json.dumps({"target": 1, "reason": "long it"})
-    trader = PaperTrader(
-        engine=AgentEngine(complete=fake), source=_Source(frames),
-        out_dir=tmp_path,
-    )
-    run_dir = trader.run()
-
-    lines = (run_dir / "trades.jsonl").read_text().splitlines()
-    assert lines
-    for line in lines:
-        assert json.loads(line)["trade_id"]
 
 
 def test_reason_missing_its_opening_quote_still_yields_the_verdict():

@@ -1,5 +1,5 @@
 """The forward path applies the conviction gate via a vectorized twin that must
-stay bit-identical to the bar-by-bar ConvictionGate used in papertrade."""
+stay bit-identical to the bar-by-bar ConvictionGate."""
 
 from pathlib import Path
 from types import SimpleNamespace

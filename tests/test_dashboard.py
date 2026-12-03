@@ -37,25 +37,18 @@ def _write_run(run_dir: Path, *, engine="mean_reversion", net=(0.01,)):
 
 def test_default_dashboard_writes_only_one_dashboard_html(tmp_path):
     mod = _dashboard_module()
-    paper = tmp_path / "journal" / "papertrade"
-    _write_run(paper / "2026-07-12T00-00-00Z-aaaaaaaa")
-    _write_run(tmp_path / "journal" / "forward" / "mean_reversion")
+    journal = tmp_path / "journal"
+    _write_run(journal / "forward" / "mean_reversion")
 
-    assert mod.main(["--base-dir", str(paper)]) == 0
+    assert mod.main(["--journal-dir", str(journal)]) == 0
 
     dashboard = tmp_path / "journal" / "dashboard.html"
     assert dashboard.exists()
     html = dashboard.read_text()
     assert "Trading Control Room" in html
     assert "Runbook" in html
-    # the run appears in the embedded control-room data blob
-    assert "2026-07-12T00-00-00Z-aaaaaaaa" in html
-
-    for legacy_dashboard in [
-        tmp_path / "journal" / "papertrade" / "dashboard.html",
-        tmp_path / "journal" / "forward" / "dashboard.html",
-    ]:
-        assert not legacy_dashboard.exists()
+    assert "mean_reversion_real" in html
+    assert not (journal / "forward" / "dashboard.html").exists()
 
 
 def test_every_js_render_target_exists_in_the_static_shell():
@@ -85,55 +78,6 @@ def test_rejected_order_count_reads_real_journal(tmp_path):
     )
     assert mod._rejected_order_count(journal) == 2
     assert mod._rejected_order_count(tmp_path / "missing.jsonl") == 0
-
-
-def test_bakeoff_survives_all_none_deflated(tmp_path, monkeypatch):
-    """A record too short for the bootstrap/fold stats must not crash
-    idxmax() on an all-NaN 'deflated' column."""
-    mod = _dashboard_module()
-    monkeypatch.setattr(mod, "robust_table", lambda base_dir: pd.DataFrame({
-        "engine": ["agent"], "overlay": ["none"], "point_sharpe": [0.1],
-        "deflated": [None], "fold_mean": [None], "fold_std": [None],
-        "ci_lo": [None], "ci_hi": [None], "beats_baseline": [False],
-        "n_return_days": [3],
-    }))
-    rows = mod._bakeoff_data(tmp_path, "agent")
-    assert rows[0]["deflated"] is None
-    assert "n/a" in rows[0]["fold"]
-
-
-def test_locked_buckets_rank_by_dollars_relative_to_size(tmp_path):
-    """The loss panel must surface the bucket that loses more than its share of
-    trades, in dollars -- not the biggest bucket, which is what a raw share of
-    losing-trade counts ranks first (and ranks first in the win panel too)."""
-    run = tmp_path / "r1"
-    _write_run(run)
-    # 6 quick trades: five +10 wins, one -1 loss. 4 slow trades: one +5 win,
-    # three -20 losses. Slow = 40% of trades but 60/61 of the loss dollars.
-    spec = [(1, 10.0)] * 5 + [(1, -1.0)] + [(8, 5.0)] + [(8, -20.0)] * 3
-    (run / "trades.jsonl").write_text("".join(
-        json.dumps({"symbol": f"S{i}", "side": "long", "holding_bars": bars,
-                    "pnl_abs": pnl, "outcome": "win" if pnl > 0 else "loss",
-                    # vol scattered across the list so it does not track holding time
-                    "entry_features": {"vol20": 0.01 + (i * 7 % 10) / 1000, "gap": 0.0}}) + "\n"
-        for i, (bars, pnl) in enumerate(spec)))
-
-    loss, win = _dashboard_module()._locked_buckets(run)
-
-    top = loss[0]
-    assert (top["dim"], top["bucket"]) == ("holding", "5+ bars")
-    assert abs(top["share"] - 60 / 61) < 1e-9 and abs(top["tradeShare"] - 0.4) < 1e-9
-    assert top["lift"] > 2
-    assert (win[0]["dim"], win[0]["bucket"]) != ("holding", "5+ bars")
-    for r in loss + win:
-        assert r["lift"] > 1                      # proportional buckets are not findings
-        assert r["dim"] not in ("symbol", "side")  # side=long is 100% of trades: lift 1
-        if r["dim"] == "holding":                 # never the bare "short"/"long" of a side
-            assert r["bucket"] in ("under 5 bars", "5+ bars")
-
-    empty = tmp_path / "r0"
-    _write_run(empty)
-    assert _dashboard_module()._locked_buckets(empty) == ([], [])
 
 
 # ---- single-page data layer: records, today, memory, experiments, health ----
@@ -348,7 +292,7 @@ def test_new_sections_on_partial_state_and_level_is_worst(tmp_path):
     journal = tmp_path / "journal"
     _spy(tmp_path / "data")
     _returns(journal / "forward", "mean_reversion_real", [0.01, 0.0, 0.0, 0.0, 0.0])
-    out = mod._new_sections(journal / "papertrade", _stub_cfg(), tmp_path / "data", NOW)
+    out = mod._new_sections(journal, _stub_cfg(), tmp_path / "data", NOW)
     assert out["asOf"] == "2026-07-06"
     assert [r["id"] for r in out["records"]] == ["mean_reversion_real", "mean_reversion", "agent", "agent_ctx"]
     assert out["healthLevel"] == "bad"      # three records missing
@@ -370,7 +314,7 @@ def test_corrupt_inputs_give_empty_values_and_health_not_exceptions(tmp_path):
     (journal / "paper_orders.jsonl").write_text('{"event": "paper_ru')
     (journal / "paper_account.json").write_text("{")
     (journal / "agent_memory.md").write_bytes(b"\xff\xfe\x00")
-    out = mod._new_sections(journal / "papertrade", _stub_cfg(), data, NOW)
+    out = mod._new_sections(journal, _stub_cfg(), data, NOW)
     assert out["asOf"] is None
     assert all(r["missing"] for r in out["records"])
     assert out["today"]["agents"] == []
@@ -387,20 +331,18 @@ def test_corrupt_experiments_file_gives_empty_list_and_health(tmp_path, monkeypa
     bad = tmp_path / "results.jsonl"
     bad.write_text('{"created": "2026-07-01", "experiment": "e", "var')
     monkeypatch.setattr(mod, "_EXPERIMENTS", bad)
-    out = mod._new_sections(tmp_path / "journal" / "papertrade", _stub_cfg(), tmp_path / "data", NOW)
+    out = mod._new_sections(tmp_path / "journal", _stub_cfg(), tmp_path / "data", NOW)
     assert out["experiments"] == []
     assert "build:experiments" in {h["id"] for h in out["health"]}
 
 
-def test_build_data_keeps_every_old_key_and_adds_the_new_ones(tmp_path, monkeypatch):
+def test_build_data_has_every_payload_key(tmp_path, monkeypatch):
     mod = _dashboard_module()
     shutil.copy(Path(__file__).resolve().parents[1] / "config.yaml", tmp_path / "config.yaml")
     monkeypatch.chdir(tmp_path)
-    _write_run(Path("journal/papertrade/2026-07-12T00-00-00Z-aaaaaaaa"))
     _write_run(Path("journal/forward/mean_reversion"))
-    data = mod._build_data(Path("journal/papertrade"))
-    old = {"updated", "lockedEngine", "lockedOverlay", "guardrails", "thresholds", "forward", "bakeoff",
-           "curveDaily", "curveDates", "runs", "winScore", "winTrades", "buckets", "winBuckets",
+    data = mod._build_data(Path("journal"))
+    old = {"updated", "lockedEngine", "lockedOverlay", "guardrails", "forward",
            "runbook", "reflections", "actionsUrl"}
     new = {"asOf", "records", "today", "memory", "experiments", "health", "healthLevel"}
     assert old <= set(data) and new <= set(data)

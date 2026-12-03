@@ -1,13 +1,12 @@
 """Render the trading system into a single self-contained HTML dashboard.
 
-Forward records, the locked-config scorecard, every research run, the robust
-bake-off, the equity curve, and the ledger / decision-quality buckets — one
-static page with a small vanilla-JS layer (sort, filter, per-run drawer).
+The four judged forward records, today's decisions, agent memory, guardrails,
+experiments and health checks — one static page with a small vanilla-JS layer.
 
     python scripts/make_dashboard.py                 # writes journal/dashboard.html
     python scripts/make_dashboard.py --open          # also open in a browser
 
-Reads the ledgers under journal/papertrade/ and journal/forward/; reuses
+Reads the ledgers under journal/forward/ and journal/; reuses
 rhagent.evaluate so the numbers match the CLI report exactly.
 
 PAYLOAD CONTRACT -- keys added to the dict _build_data returns (every older key
@@ -77,15 +76,11 @@ import pandas as pd  # noqa: E402
 from rhagent.config import load as load_config  # noqa: E402
 from rhagent.evaluate import (  # noqa: E402
     MIN_RETURN_DAYS_FOR_SHARPE,
-    MIN_TRADES_FOR_RATE_STATS,
-    _bucket_labels,
     aggregate,
     load_run,
     spy_benchmark,
 )
-from rhagent.evaluate_robust import robust_table  # noqa: E402
 from rhagent.data import get_bars  # noqa: E402
-from rhagent.features import flatten_trades  # noqa: E402
 from rhagent.forward import _agent_outage, _latest_decisions, _positions  # noqa: E402
 from rhagent.memory import archive_path, read_memory  # noqa: E402
 
@@ -101,40 +96,10 @@ def _rows(path: Path) -> list[dict]:
 
 _RUNBOOK = [
     ("daily forward tick", "PYTHONPATH=src .venv/bin/python -m rhagent.forward"),
-    ("new research run", "PYTHONPATH=src .venv/bin/python -m rhagent.papertrade --engine mean_reversion --symbols all"),
     ("unattended daily loop", "scripts/paper_cron.sh"),
     ("rebuild this page", ".venv/bin/python scripts/make_dashboard.py --open"),
     ("run the tests", ".venv/bin/python -m pytest"),
 ]
-
-
-def _run_dirs(base_dir: Path) -> list[Path]:
-    return sorted(p.parent for p in base_dir.glob("*/run.json"))
-
-
-def _run_row(run_dir: Path) -> dict:
-    """Every per-run number the page shows, for one archived run."""
-    meta, trades, net = load_run(run_dir)
-    a = aggregate(trades, net)
-    pnl_s = trades["pnl_abs"].astype(float) if len(trades) else pd.Series(dtype=float)
-    symbols = meta.get("symbols", [])
-    rid = str(meta["run_id"])
-    notional = float(meta.get("notional", 10_000.0))
-    return {
-        "id": rid, "sid": rid[:10] + "·" + rid.split("-")[-1],
-        "engine": meta.get("engine", ""), "overlay": meta.get("overlay", "") or "",
-        "notional": notional, "balance": notional * (1.0 + a["total_return"]),
-        "start": str(meta.get("start", ""))[:10], "end": str(meta.get("end", ""))[:10],
-        "n": a["n_trades"], "nDays": a["n_return_days"],
-        "won": int((trades["outcome"] == "win").sum()) if len(trades) else 0,
-        "lost": int((trades["outcome"] == "loss").sum()) if len(trades) else 0,
-        "pnl": notional * a["total_return"], "ret": a["total_return"],
-        "gw": float(pnl_s[pnl_s > 0].sum()), "gl": float(-pnl_s[pnl_s < 0].sum()),
-        "pf": a["profit_factor"], "wr": a["win_rate"], "sharpe": a["sharpe"],
-        "dd": a["max_drawdown"], "avgWin": a["avg_win"], "avgLoss": a["avg_loss"],
-        "avgHold": a["avg_holding_bars"],
-        "uni": ", ".join(symbols) if len(symbols) <= 5 else f"universe ({len(symbols)})",
-    }
 
 
 def _rejected_order_count(journal_path: Path = Path("journal/paper_orders.jsonl")) -> int:
@@ -171,100 +136,6 @@ def _forward_leg(eval_dir: Path) -> dict:
         "costBps": float(meta.get("cost_bps", 0.0)),
         "fillMode": meta.get("fill_mode", "close"), "spy": spy_benchmark(net.index),
     }
-
-
-def _locked_run(runs: list[Path], cfg) -> Path:
-    """The most recent run matching config.yaml `strategy:`, else the latest run."""
-    if cfg.strategy is not None:
-        candidates = [(str(m["run_id"]), d) for d, m in ((d, load_run(d)[0]) for d in runs)
-                      if m.get("engine") == cfg.strategy.name
-                      and m.get("overlay", "none") == cfg.strategy.overlay]
-        if candidates:
-            return max(candidates, key=lambda c: c[0])[1]
-    return runs[-1]
-
-
-_HOLDING_NAMES = {"short": "under 5 bars", "long": "5+ bars"}  # not the trade side
-
-
-def _locked_buckets(locked_dir: Path) -> tuple[list[dict], list[dict]]:
-    """Where the locked strategy's loss dollars and win dollars concentrate.
-
-    One run only (the strategy actually being paper-traded), in dollars, and
-    ranked by lift = a bucket's share of the dollars / its share of the trades.
-    Ranking by raw share just lists the biggest bucket first, in both panels.
-    """
-    trades = flatten_trades(load_run(locked_dir)[1])
-    if not len(trades):
-        return [], []
-    pnl = trades["pnl_abs"].astype(float)
-    total_loss, total_win = float(-pnl[pnl < 0].sum()), float(pnl[pnl > 0].sum())
-    rows = []
-    for dim, labels in _bucket_labels(trades).items():
-        if dim == "symbol":
-            continue  # ~12 trades a name: noise, not a setup
-        for bucket, idx in trades.groupby(labels).groups.items():
-            sub = pnl.loc[idx]
-            share = len(sub) / len(trades)
-            loss = float(-sub[sub < 0].sum()) / total_loss if total_loss else 0.0
-            win = float(sub[sub > 0].sum()) / total_win if total_win else 0.0
-            rows.append({
-                "dim": dim,
-                "bucket": _HOLDING_NAMES.get(str(bucket), str(bucket)) if dim == "holding" else str(bucket),
-                "tradeShare": share, "lossShare": loss, "winShare": win,
-                "wr": float((trades.loc[idx, "outcome"] == "win").mean()),
-            })
-
-    def top(key):
-        out = [{**r, "share": r[key], "lift": r[key] / r["tradeShare"]} for r in rows]
-        return sorted((r for r in out if r["lift"] > 1), key=lambda r: -r["lift"])[:5]
-
-    return top("lossShare"), top("winShare")
-
-
-def _bakeoff_data(base_dir: Path, engine: str) -> list[dict]:
-    df = robust_table(base_dir)
-    if len(df) == 0 or not engine:
-        return []
-    df = df[df["engine"] == engine]
-    order = {"none": 0, "conviction": 1, "bucket": 2, "winprob": 3}
-    rows = []
-    for overlay, grp in df.groupby(df["overlay"].fillna("none").replace("", "none")):
-        # fold/bootstrap stats are None for short records (too few 60-day
-        # folds / a too-short series for the bootstrap) -- rank by deflated
-        # where it exists, else just take the first row rather than crashing.
-        best = (
-            grp.loc[grp["deflated"].idxmax()] if grp["deflated"].notna().any() else grp.iloc[0]
-        )
-
-        def _f(v):
-            # DataFrame column: a None mixed with real floats upcasts to NaN,
-            # not Python None -- pd.isna() catches both, `is None` alone would
-            # miss the NaN case.
-            return None if pd.isna(v) else float(v)
-
-        fold_mean, fold_std = _f(best["fold_mean"]), _f(best["fold_std"])
-        ci_lo, ci_hi = _f(best["ci_lo"]), _f(best["ci_hi"])
-        n_days = int(best["n_return_days"])
-        rows.append({
-            "overlay": overlay, "point": float(best["point_sharpe"]), "deflated": _f(best["deflated"]),
-            "nDays": n_days,
-            "fold": f"{fold_mean:.2f}±{fold_std:.2f}" if fold_mean is not None and fold_std is not None
-                    else f"n/a ({n_days}d, too few 60d folds)",
-            "ci": f"[{ci_lo:.2f}, {ci_hi:.2f}]" if ci_lo is not None and ci_hi is not None else f"n/a ({n_days}d)",
-            "beats": bool(best["beats_baseline"]),
-        })
-    return sorted(rows, key=lambda r: order.get(r["overlay"], 99))
-
-
-def _win_trades(run_dir: Path) -> list[dict]:
-    _, trades, _ = load_run(run_dir)
-    return [{
-        "id": f"{i:04d}", "sym": t.symbol,
-        "entry": str(t.entry_ts)[:10], "exit": str(t.exit_ts)[:10],
-        "bars": int(t.holding_bars), "pnlPct": float(t.pnl_pct),
-        "pnl": float(t.pnl_abs), "oc": t.outcome,
-    } for i, t in enumerate(trades.itertuples(), start=1)]
 
 
 # ---- data layer for the single-page overview (see PAYLOAD CONTRACT above) ----
@@ -529,8 +400,8 @@ def _health(records, today, memory, as_of, forward_dir, data_dir, now) -> list:
     return out
 
 
-def _new_sections(base_dir: Path, cfg, data_dir: Path, now: datetime) -> dict:
-    journal, health = base_dir.parent, []
+def _new_sections(journal: Path, cfg, data_dir: Path, now: datetime) -> dict:
+    health = []
     forward_dir = journal / "forward"
     spy = _safe(health, "asOf", [], _spy_dates, data_dir)
     as_of = str(spy[-1])[:10] if spy else None
@@ -549,16 +420,9 @@ def _new_sections(base_dir: Path, cfg, data_dir: Path, now: datetime) -> dict:
             "experiments": experiments, "health": health, "healthLevel": level}
 
 
-def _build_data(base_dir: Path) -> dict:
-    runs = _run_dirs(base_dir)
-    if not runs:
-        raise SystemExit(f"no runs found under {base_dir} — run rhagent.papertrade first")
+def _build_data(journal: Path) -> dict:
     cfg = load_config()
-    locked_dir = _locked_run(runs, cfg)
-    _, _, net = load_run(locked_dir)
-    equity = (1.0 + net.astype(float)).cumprod()
-    forward_dir = base_dir.parent / "forward"
-    loss_buckets, win_buckets = _locked_buckets(locked_dir)
+    forward_dir = journal / "forward"
     g = cfg.limits
     memory = read_memory()
 
@@ -580,26 +444,15 @@ def _build_data(base_dir: Path) -> dict:
             "halt": HALT_FILE.exists(), "model": cfg.agent.model,
             "rejectedOrders": _rejected_order_count(),
         },
-        "thresholds": {
-            "minTrades": MIN_TRADES_FOR_RATE_STATS,
-            "minReturnDays": MIN_RETURN_DAYS_FOR_SHARPE,
-        },
         "forward": {
             "agent": _forward_leg(forward_dir / "agent"),
             "baseline": _forward_leg(forward_dir / "mean_reversion"),
             "real": _forward_leg(forward_dir / "mean_reversion_real"),
         },
-        "bakeoff": _bakeoff_data(base_dir, cfg.strategy.name if cfg.strategy else ""),
-        "curveDaily": [float(v) for v in equity.tolist()],
-        "curveDates": [str(d)[:10] for d in equity.index],
-        "runs": [_run_row(d) for d in runs],
-        "winScore": {**_run_row(locked_dir), "spy": spy_benchmark(net.index)},
-        "winTrades": _win_trades(locked_dir),
-        "buckets": loss_buckets, "winBuckets": win_buckets,
         "runbook": [list(x) for x in _RUNBOOK],
         "reflections": memory.split("\n## ")[1:][-3:] if memory else [],
         "actionsUrl": _ACTIONS_URL,
-        **_new_sections(base_dir, cfg, Path("data"), datetime.now(timezone.utc)),
+        **_new_sections(journal, cfg, Path("data"), datetime.now(timezone.utc)),
     }
 
 
@@ -687,7 +540,7 @@ th.c,td.c{text-align:center}
 
   <section class="card">
     <div class="hdr" style="align-items:baseline;gap:10px;margin-bottom:6px">
-      <div><h3>Forward records</h3><div class="sub">All five live paper tracks on one basis where noted. Click a row for its curve; "compare curves" overlays every record.</div></div>
+      <div><h3>Forward records</h3><div class="sub">All four judged paper tracks on one basis where noted. Click a row for its curve; "compare curves" overlays every record.</div></div>
       <div class="hdr" style="align-items:center;gap:10px"><span id="asof" class="m mu" style="font-size:11px"></span><button id="recmode" class="btn" data-recmode style="padding:6px 12px;font-size:12px">compare curves</button></div>
     </div>
     <div class="scroll" id="rectable"><table style="min-width:980px"><thead><tr>
@@ -714,63 +567,9 @@ th.c,td.c{text-align:center}
   </section>
 
   <section class="card">
-    <h3>Equity curve · locked strategy candidate</h3><div class="sub" id="chartsub"></div>
-    <div class="chartwrap"><div id="chart"></div><div id="charttip"></div></div>
-    <div class="mu" style="margin-top:6px;font-size:11.5px">green dot = peak, red dot = trough of the max-drawdown window (shaded); dashed line = break-even.</div>
+    <h3>Guardrails · armed</h3><div class="sub">Hard caps enforced in code: the model cannot talk its way past them.</div>
+    <div id="guardrails" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))"></div>
   </section>
-
-  <section class="two" style="grid-template-columns:minmax(0,0.9fr) minmax(0,1.1fr)">
-    <div class="card">
-      <h3>Guardrails · armed</h3><div class="sub">Hard caps enforced in code: the model cannot talk its way past them.</div>
-      <div id="guardrails" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))"></div>
-    </div>
-    <div class="card">
-      <h3>Overlay bake-off · robust Sharpe</h3><div class="sub">A variant beats baseline only if its 95% CI lower bound clears the baseline Sharpe.</div>
-      <div class="scroll"><table><thead><tr><th class="l">overlay</th><th>point</th><th>deflated</th><th>fold ±sd</th><th>95% CI</th><th class="c">vs base</th></tr></thead><tbody id="bakeoff"></tbody></table></div>
-    </div>
-  </section>
-
-  <section class="card">
-    <div class="hdr">
-      <div><h3 id="runcount"></h3><div class="sub">Every paper-trade run in the archive. Click a column to sort, a row to open, / to filter.</div></div>
-      <div class="hdr" style="align-items:center;gap:10px"><input id="runsearch" class="searchbox" type="search" placeholder="filter…" aria-label="filter research runs"><div id="enginechips" class="chipbar"></div></div>
-    </div>
-    <div class="scroll" style="border:1px solid var(--line);border-radius:12px"><table style="min-width:760px"><thead id="runcols"></thead><tbody id="runrows"></tbody></table></div>
-  </section>
-
-  <section class="card">
-    <div class="hdr" style="align-items:baseline;gap:10px;margin-bottom:6px">
-      <h3>Locked-config scorecard</h3><span id="winid" class="m mu" style="font-size:11px"></span>
-      <span class="tag" style="background:rgba(74,166,38,.14);color:var(--up)">FORWARD CANDIDATE</span>
-      <span class="tag" style="background:rgba(255,176,0,.14);color:var(--warn)">IN-SAMPLE</span>
-      <div style="flex:1"></div>
-    </div>
-    <div class="sub">Measured over the same window the strategy was selected on, which is selection-biased, not out-of-sample evidence.</div>
-    <div id="scoretiles" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))"></div>
-    <div id="scorespy" class="mu" style="margin-top:12px;font-size:11.5px"></div>
-  </section>
-
-  <section class="two" style="grid-template-columns:minmax(0,0.85fr) minmax(0,1.15fr)">
-    <div class="col" style="gap:20px">
-      <div class="card">
-        <h3>Where losses concentrate</h3><div class="sub">Share of dollars lost, locked strategy only. Ranked by how far a bucket exceeds its share of trades.</div>
-        <div id="buckets" class="col"></div>
-      </div>
-      <div class="card">
-        <h3>Where we win</h3><div class="sub">Share of dollars won, locked strategy only. Same ranking.</div>
-        <div id="winbuckets" class="col"></div>
-      </div>
-    </div>
-    <div class="card">
-      <div class="hdr" style="margin-bottom:14px">
-        <div><h3>Trade ledger</h3><div id="ledgercount" class="mu" style="font-size:12px"></div></div>
-        <div id="tradechips" class="chipbar"></div>
-      </div>
-      <div class="scroll"><table style="min-width:520px"><thead><tr><th class="l">#</th><th class="l">sym</th><th class="l">entry → exit</th><th>bars</th><th>pnl %</th><th>pnl $</th><th style="min-width:90px">weight</th></tr></thead><tbody id="ledger"></tbody></table></div>
-      <div id="ledgermore" style="margin-top:12px;text-align:center"></div>
-    </div>
-  </section>
-
   <section class="card">
     <div class="hdr" style="align-items:baseline;gap:10px;margin-bottom:6px">
       <div><h3>Experiments</h3><div class="sub">Recorded research experiments, newest first.</div></div>
@@ -795,17 +594,14 @@ th.c,td.c{text-align:center}
   </section>
 
   <footer class="hdr m mu" style="margin-top:40px;padding-top:20px;border-top:1px solid var(--line);font-size:11.5px">
-    <span>rhagent trading harness · journal/papertrade + journal/forward</span>
+    <span>rhagent trading harness · journal/forward</span>
     <span>numbers reproduced from rhagent.evaluate · not investment advice</span>
   </footer>
 </main>
-<div id="drawerwrap"></div>
 
 <script>
 const DATA = __DATA_JSON__;
-const ST = { engine: 'all', runSort: 'id', runDir: -1, tradeFilter: 'all', copied: -1, selectedRun: null, ledgerAll: false,
-             recMode: 'table', recHidden: new Set(), expandedRec: null, runQuery: '', healthAll: false };
-const LEDGER_PREVIEW = 10;
+const ST = { copied: -1, recMode: 'table', recHidden: new Set(), expandedRec: null, healthAll: false };
 const $ = id => document.getElementById(id);
 // JS-side palette mirror of :root -- SVG presentation attributes and inline
 // styles can't always resolve var(), so chart code references these instead
@@ -818,13 +614,7 @@ const money = (x, dp = 2) => (x < 0 ? '-' : '') + '$' + Math.abs(x).toLocaleStri
 const signed = (x, dp = 2) => (x >= 0 ? '+' : '') + money(x, dp);
 const pct = (x, dp = 2) => (x >= 0 ? '+' : '') + (x * 100).toFixed(dp) + '%';
 const pctAbs = (x, dp = 1) => (x * 100).toFixed(dp) + '%';
-const num = x => x >= 999 ? '∞' : x.toFixed(2);
 const ud = x => x >= 0 ? 'var(--up)' : 'var(--down)';
-// A metric below its sample-size floor (see evaluate.py's MIN_TRADES_FOR_RATE_STATS
-// / MIN_RETURN_DAYS_FOR_SHARPE) comes through as null, not a fake 0 -- render that
-// honestly instead of crashing on `null.toFixed()` or silently showing "$0.00".
-const naOr = (v, fmt, need, have, unit) => v == null ? `n/a - needs ${need}+ ${unit}, have ${have}` : fmt(v);
-const engineColor = e => ({ mean_reversion: 'var(--accent)', momentum: 'var(--warn)', linreg: 'var(--purple)', agent: 'var(--up)' }[e] || 'var(--muted)');
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // one tile, one chip row, one bucket bar — reused by every panel.
@@ -835,13 +625,6 @@ const tile = (v, k, color, small) => `<div class="tile"><div class="v${small ? '
 // it the way _run_row already does and keep the full list in the tooltip.
 const universe = syms => !syms || !syms.length ? 'no symbols'
   : syms.length <= 5 ? syms.join(', ') : `universe (${syms.length})`;
-const chips = (attr, items, active) => items.map(([id, label, dot]) =>
-  `<button class="chip" ${attr}="${esc(id)}" aria-pressed="${id === active}">${dot ? `<span class="dot" style="color:${dot}"></span>` : ''}${esc(label)}</button>`).join('');
-const bucketRow = (b, color) => `<div>
-  <div class="hdr" style="align-items:baseline;gap:8px;margin-bottom:5px"><span style="font-size:12.5px"><span class="m mu" style="font-size:11px">${esc(b.dim)}</span> · ${esc(b.bucket)}</span><span class="m" style="font-size:12.5px;font-weight:700;color:${color}">${pctAbs(b.share, 1)}</span></div>
-  <div class="bar"><i style="width:${(b.share * 100).toFixed(0)}%;background:${color}"></i></div>
-  <div class="m mu" style="font-size:10.5px">${pctAbs(b.tradeShare, 0)} of trades · ${b.lift.toFixed(1)}× its size · ${pctAbs(b.wr, 0)} win rate</div></div>`;
-
 function renderHeaderPills() {
   $('hdrdate').textContent = (DATA.asOf || (DATA.updated || '').slice(0, 10));
   const g = DATA.guardrails, U = 'var(--up)', W = 'var(--warn)', D = 'var(--down)';
@@ -890,56 +673,6 @@ function renderVerdict() {
     <div class="mu" style="margin-top:8px;font-size:11px">SPY benchmark is buy-and-hold over each leg's own tracked window; the strategy is not always fully invested, so this isn't an apples-to-apples exposure comparison.</div>`;
 }
 
-function renderChart() {
-  const ys = DATA.curveDaily, dates = DATA.curveDates, n = ys.length;
-  $('chartsub').textContent = `${DATA.lockedEngine}${DATA.lockedOverlay ? ' + ' + DATA.lockedOverlay : ''} · ${dates[0] || ''} → ${dates[n - 1] || ''} · ${money(DATA.winScore.notional, 0)} notional`;
-  if (!n) { $('chart').innerHTML = '<p class="mu">no equity series</p>'; return; }
-  const W = 960, H = 320, padL = 54, padR = 18, padT = 20, padB = 30;
-  const plotW = W - padL - padR, plotH = H - padT - padB;
-  let lo = Math.min(...ys), hi = Math.max(...ys);
-  const m = (hi - lo) * 0.14 || 0.01; lo -= m; hi += m;
-  const span = hi - lo || 1;
-  const px = i => padL + plotW * (i / Math.max(n - 1, 1));
-  const py = v => padT + plotH * (1 - (v - lo) / span);
-  const txt = (x, y, s, anchor, fill, size) => `<text x="${x}" y="${y}" text-anchor="${anchor}" fill="${fill}" font-size="${size}" font-family="'IBM Plex Mono',monospace">${esc(s)}</text>`;
-  let axes = '';
-  for (let k = 0; k < 5; k++) {
-    const v = lo + span * k / 4, y = py(v);
-    axes += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${C.grid}" opacity="0.55"/>` + txt(padL - 9, y + 3.5, v.toFixed(2) + '×', 'end', C.muted, 11);
-  }
-  axes += [0, Math.floor(n / 2), n - 1].map((i, k) => txt(px(i), H - 9, dates[i], ['start', 'middle', 'end'][k === 0 ? 0 : k === 2 ? 2 : 1], C.muted, 11)).join('');
-  const line = ys.map((v, i) => px(i).toFixed(1) + ',' + py(v).toFixed(1)).join(' ');
-  const stroke = ys[n - 1] >= 1 ? C.up : C.down;
-  let rm = -Infinity, ddMin = 0, ddI = 0, peakI = 0, pk = -Infinity;
-  ys.forEach((v, i) => { rm = Math.max(rm, v); if (v / rm - 1 < ddMin) { ddMin = v / rm - 1; ddI = i; } });
-  for (let i = 0; i <= ddI; i++) if (ys[i] > pk) { pk = ys[i]; peakI = i; }
-  const dot = (i, c) => `<circle cx="${px(i)}" cy="${py(ys[i])}" r="3.5" fill="${c}" stroke="${C.bg}" stroke-width="1.5"/>`;
-  $('chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
-    ${ddMin < 0 ? `<rect x="${px(peakI)}" y="${padT}" width="${Math.max(px(ddI) - px(peakI), 1)}" height="${plotH}" fill="${C.down}" opacity="0.07"/>` : ''}
-    ${axes}
-    <polygon points="${px(0).toFixed(1)},${py(lo).toFixed(1)} ${line} ${px(n - 1).toFixed(1)},${py(lo).toFixed(1)}" fill="${stroke}" opacity="0.1"/>
-    ${(1 >= lo && 1 <= hi) ? `<line x1="${padL}" y1="${py(1)}" x2="${W - padR}" y2="${py(1)}" stroke="${C.accent}" stroke-dasharray="4 4" opacity="0.5"/>` : ''}
-    <polyline points="${line}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linejoin="round"/>
-    <line id="ch" y1="${padT}" y2="${padT + plotH}" style="display:none"/>
-    ${dot(peakI, C.up)}${ddMin < 0 ? dot(ddI, C.down) : ''}
-  </svg>`;
-  // Hover crosshair: nearest day index from the x fraction (the svg preserves
-  // its 960x320 aspect, so x maps linearly across the wrap's width).
-  const wrap = document.querySelector('.chartwrap'), tip = $('charttip'), ch = $('ch');
-  wrap.onmousemove = e => {
-    const r = wrap.getBoundingClientRect();
-    if (!r.width) return;
-    const i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - r.left) / r.width * (n - 1))));
-    ch.style.display = '';
-    ch.setAttribute('x1', px(i)); ch.setAttribute('x2', px(i));
-    tip.style.display = 'block';
-    tip.style.left = Math.min(e.clientX - r.left + 14, r.width - 150) + 'px';
-    tip.style.top = Math.max(e.clientY - r.top - 14, 0) + 'px';
-    tip.innerHTML = `<b>${esc(dates[i])}</b> · equity ${ys[i].toFixed(3)}×`;
-  };
-  wrap.onmouseleave = () => { tip.style.display = 'none'; ch.style.display = 'none'; };
-}
-
 function renderGuardrails() {
   const g = DATA.guardrails;
   $('guardrails').innerHTML = [
@@ -950,96 +683,6 @@ function renderGuardrails() {
     ['order rejections (all-time)', String(g.rejectedOrders)],
     ['model', g.model.split('/').pop(), true],
   ].map(([k, v, small]) => tile(v, k, 'var(--up)', small)).join('');
-}
-
-function renderBakeoff() {
-  const rows = DATA.bakeoff;
-  if (!rows.length) { $('bakeoff').innerHTML = '<tr><td colspan="6" class="l mu">no bake-off data</td></tr>'; return; }
-  const maxPoint = Math.max(...rows.map(b => b.point));
-  $('bakeoff').innerHTML = rows.map(b => `<tr style="background:${b.beats ? 'rgba(74,166,38,.07)' : 'transparent'}">
-    <td class="l" style="color:${b.beats ? 'var(--up)' : 'var(--fg)'};font-weight:${b.beats ? 700 : 500}">${esc(b.overlay)}</td>
-    <td><div style="display:flex;align-items:center;justify-content:flex-end;gap:8px"><span class="bar" style="width:44px;height:5px"><i style="width:${(b.point / maxPoint * 100).toFixed(0)}%;background:${b.beats ? 'var(--up)' : 'var(--muted)'}"></i></span>${b.point.toFixed(2)}</div></td>
-    <td class="mu">${b.deflated == null ? `n/a (${b.nDays}d)` : b.deflated.toFixed(2)}</td><td class="mu">${esc(b.fold)}</td><td class="mu">${esc(b.ci)}</td>
-    <td class="c">${b.beats ? '✓ beats' : 'no'}</td></tr>`).join('');
-}
-
-const RUN_COLS = [['id', 'run'], ['engine', 'engine'], ['overlay', 'overlay'], ['n', 'trades'], ['wr', 'win %'], ['pf', 'PF'], ['pnl', 'P&L'], ['ret', 'return']];
-
-function renderRuns() {
-  $('enginechips').innerHTML = chips('data-engine',
-    [['all', 'all', 'var(--muted)'], ...new Set(DATA.runs.map(r => r.engine))].map(e => Array.isArray(e) ? e : [e, e, engineColor(e)]), ST.engine);
-  $('runcols').innerHTML = '<tr>' + RUN_COLS.map(([k, label], i) =>
-    `<th class="sortable ${i < 3 ? 'l' : ''}" data-sort="${k}">${esc(label)}<span style="color:var(--accent)">${ST.runSort === k ? (ST.runDir < 0 ? ' ↓' : ' ↑') : ''}</span></th>`).join('') + '</tr>';
-
-  const q = ST.runQuery;
-  const rows = DATA.runs.filter(r => (ST.engine === 'all' || r.engine === ST.engine)
-    && (!q || (r.id + ' ' + r.engine + ' ' + (r.overlay || '')).toLowerCase().includes(q)))
-    .slice().sort((a, b) => {
-    const av = a[ST.runSort], bv = b[ST.runSort];
-      return typeof av === 'string' ? ST.runDir * av.localeCompare(bv) : ST.runDir * (av - bv);
-    });
-  $('runcount').textContent = `Research runs · ${rows.length} of ${DATA.runs.length} shown`;
-  const maxAbsRet = Math.max(...rows.map(r => Math.abs(r.ret)), 0.01);
-  $('runrows').innerHTML = rows.map(r => {
-    const win = r.id === DATA.winScore.id;
-    return `<tr class="row" data-open="${esc(r.id)}" style="background:${win ? 'rgba(74,166,38,.06)' : 'transparent'};border-left:3px solid ${win ? 'var(--up)' : 'transparent'}">
-      <td class="l"><span style="color:var(--accent)">${esc(r.sid)}</span>${win ? '<span style="color:var(--up);font-weight:700;font-size:10px;margin-left:6px">◆ LOCKED</span>' : ''}</td>
-      <td class="l"><span class="dot" style="display:inline-block;color:${engineColor(r.engine)}"></span> ${esc(r.engine)}</td>
-      <td class="l mu">${esc(r.overlay || 'none')}</td><td>${r.n}</td>
-      <td title="${r.wr == null ? `needs ${DATA.thresholds.minTrades}+ trades, have ${r.n}` : ''}">${r.wr == null ? 'n/a' : pctAbs(r.wr, 1)}</td>
-      <td title="${r.pf == null ? `needs ${DATA.thresholds.minTrades}+ trades, have ${r.n}` : ''}">${r.pf == null ? 'n/a' : num(r.pf)}</td>
-      <td style="color:${ud(r.pnl)};font-weight:600">${signed(r.pnl, 0)}</td>
-      <td><div style="display:flex;align-items:center;justify-content:flex-end;gap:8px"><span class="bar" style="width:52px;height:5px;flex:none"><i style="width:${(Math.abs(r.ret) / maxAbsRet * 100).toFixed(0)}%;background:${ud(r.ret)}"></i></span><span style="color:${ud(r.ret)};min-width:56px">${pct(r.ret, 1)}</span></div></td></tr>`;
-  }).join('');
-}
-
-const SCORE_TILES = S => {
-  const t = DATA.thresholds, rate = (v, fmt) => naOr(v, fmt, t.minTrades, S.n, 'trades');
-  return [
-    ['balance', money(S.balance), ud(S.balance - S.notional)], ['net P&L', signed(S.pnl), ud(S.pnl)],
-    ['total return', pct(S.ret), ud(S.ret)], ['trades', String(S.n)],
-    ['win rate', rate(S.wr, v => pctAbs(v, 1))],
-    ['profit factor', rate(S.pf, num), S.pf == null ? 'var(--muted)' : ud(S.pf - 1)],
-    ['avg win', rate(S.avgWin, v => money(v)), 'var(--up)'],
-    ['avg loss', rate(S.avgLoss, v => money(v)), 'var(--down)'],
-    ['sharpe', naOr(S.sharpe, v => v.toFixed(2), t.minReturnDays, S.nDays, 'return-days')],
-    ['max drawdown', pctAbs(S.dd, 2), 'var(--down)'],
-    ['avg holding', rate(S.avgHold, v => v.toFixed(1) + ' bars')],
-    ['gross win', money(S.gw, 0), 'var(--up)'], ['gross loss', money(-S.gl, 0), 'var(--down)'],
-  ];
-};
-
-function renderScorecard() {
-  const S = DATA.winScore, spy = S.spy;
-  $('winid').textContent = S.id;
-  $('scoretiles').innerHTML = SCORE_TILES(S).map(([k, v, c]) => tile(v, k, c)).join('');
-  $('scorespy').textContent = spy && spy.start
-    ? `SPY buy-and-hold over the same window (${spy.start} → ${spy.end}): ${pct(spy.return)} vs strategy total return ${pct(S.ret)}. The strategy is not always fully invested, so this isn't apples-to-apples on exposure.`
-    : 'SPY buy-and-hold benchmark unavailable for this window (price cache does not cover it).';
-}
-
-function renderBuckets() {
-  $('buckets').innerHTML = DATA.buckets.map(b => bucketRow(b, 'var(--down)')).join('');
-  $('winbuckets').innerHTML = DATA.winBuckets.map(b => bucketRow(b, 'var(--up)')).join('');
-}
-
-function renderLedger() {
-  const S = DATA.winScore;
-  $('ledgercount').textContent = `${S.won} wins · ${S.lost} losses · ${S.n} trades`;
-  $('tradechips').innerHTML = chips('data-tradefilter', [['all', 'all'], ['win', 'wins'], ['loss', 'losses']], ST.tradeFilter);
-  const all = DATA.winTrades.filter(t => ST.tradeFilter === 'all' || t.oc === ST.tradeFilter);
-  const maxAbsPnl = Math.max(...DATA.winTrades.map(t => Math.abs(t.pnl)), 1);
-  $('ledger').innerHTML = (ST.ledgerAll ? all : all.slice(0, LEDGER_PREVIEW)).map(t => {
-    const w = (Math.abs(t.pnl) / maxAbsPnl * 100).toFixed(0), c = ud(t.pnl);
-    const half = (side, on) => `<span style="flex:1;display:flex;justify-content:flex-${side}"><span style="height:8px;width:${on ? w : 0}%;background:${c};border-radius:2px"></span></span>`;
-    return `<tr style="border-left:3px solid ${c}">
-      <td class="l mu">#${esc(t.id)}</td><td class="l" style="font-weight:600">${esc(t.sym)}</td>
-      <td class="l" style="font-size:11px">${esc(t.entry)} → ${esc(t.exit)}</td><td>${t.bars}</td>
-      <td style="color:${c}">${pct(t.pnlPct)}</td><td style="color:${c};font-weight:600">${signed(t.pnl)}</td>
-      <td><div style="display:flex;align-items:center;height:12px">${half('end', t.pnl < 0)}<span style="width:1px;height:12px;background:var(--line2)"></span>${half('start', t.pnl >= 0)}</div></td></tr>`;
-  }).join('');
-  $('ledgermore').innerHTML = all.length > LEDGER_PREVIEW
-    ? `<button class="btn" data-ledgertoggle="1">${ST.ledgerAll ? 'show fewer' : `show all ${all.length} trades`}</button>` : '';
 }
 
 function renderRunbook() {
@@ -1057,7 +700,7 @@ function renderAgentNotes() {
   if (has) $('reflections').innerHTML = DATA.reflections.map(r => `<p style="margin:0">## ${esc(r)}</p>`).join('');
 }
 
-// ---- overview sections: health, five forward records, today, memory, experiments ----
+// ---- overview sections: health, four forward records, today, memory, experiments ----
 // Every field the payload contract marks nullable is guarded here -- a missing
 // section must render empty, never throw (one throw would blank every panel
 // registered after it in the render list below).
@@ -1267,46 +910,6 @@ function renderExperiments() {
     : '<tr><td colspan="9" class="l mu">no experiments recorded</td></tr>';
 }
 
-function renderDrawer() {
-  const wrap = $('drawerwrap');
-  const r = ST.selectedRun && DATA.runs.find(x => x.id === ST.selectedRun);
-  if (!r) { wrap.innerHTML = ''; return; }
-  const win = r.id === DATA.winScore.id;
-  wrap.innerHTML = `
-    <div data-close style="position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.6);backdrop-filter:blur(2px)"></div>
-    <aside class="scroll" style="position:fixed;top:0;right:0;z-index:41;height:100vh;width:min(540px,94vw);background:var(--panel);border-left:1px solid var(--line2);box-shadow:-24px 0 60px rgba(0,0,0,.5);overflow-y:auto;animation:drawerIn .22s cubic-bezier(.2,.8,.2,1) both">
-      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:20px 24px;border-bottom:1px solid var(--line)">
-        <div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <span style="font-weight:600;font-size:14px"><span class="dot" style="display:inline-block;color:${engineColor(r.engine)}"></span> ${esc(r.engine)}</span>
-            <span class="pill" style="border-radius:6px">${esc(r.overlay || 'no overlay')}</span>
-            ${win ? '<span class="tag" style="background:rgba(74,166,38,.14);color:var(--up)">◆ LOCKED CONFIG</span>' : ''}
-          </div>
-          <div class="m mu" style="font-size:11.5px;margin-top:6px">${esc(r.id)}</div>
-        </div>
-        <button class="btn" data-close style="padding:4px 10px">✕</button>
-      </div>
-      <div style="padding:22px 24px">
-        <div style="display:flex;align-items:baseline;gap:12px">
-          <div class="m" style="font-size:38px;font-weight:700;color:${ud(r.ret)}">${pct(r.ret)}</div>
-          <div class="m" style="font-size:14px;font-weight:600;color:${ud(r.pnl)}">${signed(r.pnl)}</div>
-        </div>
-        <div class="mu" style="font-size:12px">total return on ${money(r.notional, 0)} notional · ${esc(r.uni)} · ${r.start} → ${r.end}</div>
-        <div class="grid" style="grid-template-columns:repeat(3,1fr);margin-top:18px">${SCORE_TILES(r).map(([k, v, c]) => tile(v, k, c)).join('')}</div>
-        <div style="margin-top:16px">
-          <div class="m mu" style="font-size:11px;margin-bottom:6px">win / loss split · ${r.won}W / ${r.lost}L</div>
-          <div style="display:flex;height:9px;border-radius:5px;overflow:hidden;background:var(--panel2)">
-            <div style="width:${(r.won / (r.n || 1) * 100).toFixed(1)}%;background:var(--up)"></div>
-            <div style="width:${(r.lost / (r.n || 1) * 100).toFixed(1)}%;background:var(--down)"></div>
-          </div>
-        </div>
-        <div class="note" style="margin-top:16px;background:rgba(0,212,255,.06);border:1px solid rgba(0,212,255,.22)">${win
-          ? 'This is the config the forward paper track is now trading. Its per-trade ledger is in the Trade ledger panel.'
-          : `Per-trade ledger for this run: rhagent.evaluate --run ${esc(r.id)}`}</div>
-      </div>
-    </aside>`;
-}
-
 async function triggerResearchRun() {
   const status = $('trigger-status'), btn = $('trigger-btn');
   btn.disabled = true;
@@ -1326,67 +929,50 @@ async function triggerResearchRun() {
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-engine],[data-sort],[data-open],[data-tradefilter],[data-ledgertoggle],[data-copy],[data-close],[data-recmode],[data-rechide],[data-recrec],[data-healthall],#trigger-btn');
+  const t = e.target.closest('[data-copy],[data-recmode],[data-rechide],[data-recrec],[data-healthall],#trigger-btn');
   if (!t) return;
   const d = t.dataset;
-  if (d.engine) { ST.engine = d.engine; renderRuns(); }
-  else if (d.recmode != null) { ST.recMode = ST.recMode === 'overlay' ? 'table' : 'overlay'; renderRecords(); }
+  if (d.recmode != null) { ST.recMode = ST.recMode === 'overlay' ? 'table' : 'overlay'; renderRecords(); }
   else if (d.rechide != null) { ST.recHidden.has(d.rechide) ? ST.recHidden.delete(d.rechide) : ST.recHidden.add(d.rechide); renderRecords(); }
   else if (d.recrec != null) { ST.expandedRec = ST.expandedRec === d.recrec ? null : d.recrec; renderRecords(); }
   else if (d.healthall != null) { ST.healthAll = !ST.healthAll; renderHealth(); }
-  else if (d.sort) {
-    if (ST.runSort === d.sort) ST.runDir = -ST.runDir;
-    else { ST.runSort = d.sort; ST.runDir = ['id', 'engine', 'overlay'].includes(d.sort) ? 1 : -1; }
-    renderRuns();
-  } else if (d.open) { ST.selectedRun = d.open; renderDrawer(); }
-  else if (d.tradefilter) { ST.tradeFilter = d.tradefilter; ST.ledgerAll = false; renderLedger(); }
-  else if (d.ledgertoggle) { ST.ledgerAll = !ST.ledgerAll; renderLedger(); }
   else if (t.id === 'trigger-btn') { triggerResearchRun(); }
   else if (d.copy != null) {
     const i = Number(d.copy);
     if (navigator.clipboard) navigator.clipboard.writeText(DATA.runbook[i][1]).catch(() => {});
     ST.copied = i; renderRunbook();
     setTimeout(() => { ST.copied = -1; renderRunbook(); }, 1400);
-  } else if (d.close != null) { ST.selectedRun = null; renderDrawer(); }
-});
-$('runsearch').addEventListener('input', e => { ST.runQuery = e.target.value.trim().toLowerCase(); renderRuns(); });
-document.addEventListener('keydown', e => {
-  const typing = /INPUT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName || '');
-  if (e.key === '/' && !typing) { e.preventDefault(); $('runsearch').focus(); }
-  else if (e.key === 'Escape') {
-    if (ST.selectedRun) { ST.selectedRun = null; renderDrawer(); }
-    else if (ST.expandedRec) { ST.expandedRec = null; renderRecords(); }
-    else if (document.activeElement === $('runsearch')) document.activeElement.blur();
   }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && ST.expandedRec) { ST.expandedRec = null; renderRecords(); }
 });
 
 [renderHealth, renderHeaderPills, renderVerdict, renderRecords, renderToday, renderMemory,
- renderChart, renderGuardrails, renderBakeoff, renderRuns,
- renderScorecard, renderBuckets, renderLedger, renderExperiments, renderRunbook,
- renderAgentNotes, renderDrawer].forEach(f => f());
+ renderGuardrails, renderExperiments, renderRunbook, renderAgentNotes].forEach(f => f());
 </script>
 </body>
 </html>
 """
 
 
-def render_control_room(base_dir: Path) -> str:
-    data = _build_data(base_dir)
-    title = f"Trading Control Room - {len(data['runs'])} research runs"
+def render_control_room(journal: Path) -> str:
+    data = _build_data(journal)
+    title = "Trading Control Room"
     return (_TEMPLATE.replace("__TITLE__", escape(title))
             .replace("__DATA_JSON__", json.dumps(data)))
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="make_dashboard")
-    p.add_argument("--base-dir", default="journal/papertrade")
+    p.add_argument("--journal-dir", default="journal")
     p.add_argument("--out", help="output HTML path (default: journal/dashboard.html)")
     p.add_argument("--open", action="store_true", help="open the dashboard in a browser")
     args = p.parse_args(argv)
 
-    base_dir = Path(args.base_dir)
-    out = Path(args.out) if args.out else base_dir.parent / "dashboard.html"
-    out.write_text(render_control_room(base_dir), encoding="utf-8")
+    journal = Path(args.journal_dir)
+    out = Path(args.out) if args.out else journal / "dashboard.html"
+    out.write_text(render_control_room(journal), encoding="utf-8")
     print(f"wrote {out}")
     if args.open:
         webbrowser.open(out.resolve().as_uri())
