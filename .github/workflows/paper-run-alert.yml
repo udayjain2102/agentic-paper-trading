@@ -31,13 +31,12 @@ permissions:
   actions: read   # gh run list for the dead-man's switch
   issues: write   # open/comment/close the paper-run-failure issue
 
-concurrency:
-  group: paper-run-alert
-  cancel-in-progress: false
-
 jobs:
   alert:
     runs-on: ubuntu-latest
+    concurrency:
+      group: paper-run-alert
+      cancel-in-progress: false
     outputs:
       deadman: ${{ steps.health.outputs.result }}
     steps:
@@ -119,6 +118,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    continue-on-error: true
     permissions:
       contents: read
     concurrency:

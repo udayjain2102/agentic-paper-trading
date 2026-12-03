@@ -93,15 +93,20 @@ def _http(method, url, token, payload, retry_5xx):
                 raw = resp.read()
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:
-            retryable = e.code == 429 or (retry_5xx and 500 <= e.code < 600)
+            # 429 and 529 (Notion overload) retry for every request; 5xx only
+            # for retry_5xx paths. One retry budget per request either way.
+            retryable = e.code in (429, 529) or \
+                (retry_5xx and 500 <= e.code < 600)
             if retryable and attempt == 0:
                 delay = _retry_after(e.headers)
                 if delay <= MAX_RETRY_AFTER:
                     time.sleep(delay)
                     continue
             raise ApiError(e.code)
-        except urllib.error.URLError:
-            if attempt == 0:
+        except (urllib.error.URLError, TimeoutError):
+            # Non-idempotent POSTs (/pages, /comments) never retry transport
+            # errors: a lost response may mean the write already landed.
+            if attempt == 0 and retry_5xx:
                 time.sleep(1.0)
                 continue
             raise ApiError(0)

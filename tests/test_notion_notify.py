@@ -441,6 +441,58 @@ def test_pages_post_retries_once_on_429(http):
     assert state["calls"] == 2  # one retry budget per request
 
 
+def test_pages_post_retries_once_on_529(http):
+    module, state = http
+    state["errors"] = [_http_error(529, retry_after=0), _http_error(529, 0)]
+    with pytest.raises(module.ApiError):
+        module.api("POST", "/pages", {})
+    assert state["calls"] == 2
+
+
+def test_comments_post_retries_once_on_529(http):
+    module, state = http
+    state["errors"] = [_http_error(529, 0)]
+    assert module.api("POST", "/comments", {}) == {}
+    assert state["calls"] == 2
+
+
+def test_529_honours_retry_after(http):
+    module, state = http
+    state["errors"] = [_http_error(529, retry_after=7)]
+    module.api("POST", "/pages", {})
+    assert state["sleep_args"] == [7.0]
+
+
+def test_pages_post_no_retry_on_transport_error(http):
+    module, state = http
+    state["errors"] = [urllib.error.URLError("conn reset")]
+    with pytest.raises(module.ApiError):
+        module.api("POST", "/pages", {})
+    assert state["calls"] == 1
+
+
+def test_comments_post_no_retry_on_timeout(http):
+    module, state = http
+    state["errors"] = [TimeoutError("timed out")]
+    with pytest.raises(module.ApiError):
+        module.api("POST", "/comments", {})
+    assert state["calls"] == 1
+
+
+def test_patch_still_retries_on_transport_error(http):
+    module, state = http
+    state["errors"] = [urllib.error.URLError("conn reset")]
+    assert module.api("PATCH", "/pages/x", {}) == {}
+    assert state["calls"] == 2
+
+
+def test_query_still_retries_on_timeout(http):
+    module, state = http
+    state["errors"] = [TimeoutError("timed out")]
+    assert module.api("POST", "/data_sources/ds/query", {}) == {}
+    assert state["calls"] == 2
+
+
 def test_patch_retries_once_on_5xx(http):
     module, state = http
     state["errors"] = [_http_error(500), _http_error(502)]
