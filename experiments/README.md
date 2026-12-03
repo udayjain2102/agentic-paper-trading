@@ -9,12 +9,20 @@ later runs can be compared against earlier ones on the same days.
 
 ```bash
 uv run --with duckdb python experiments/fetch_prices.py data_long
-PYTHONPATH=src uv run --with-requirements requirements.txt --with scikit-learn python experiments/trade_filter.py data_long
-PYTHONPATH=src uv run --with-requirements requirements.txt --with scikit-learn python experiments/trade_filter_split.py data_long
-PYTHONPATH=src uv run --with-requirements requirements.txt --with duckdb --with scikit-learn python experiments/other_markets.py data_long
-PYTHONPATH=src uv run --with-requirements requirements.txt --with duckdb --with scikit-learn python experiments/pit_universe.py data_long
 PYTHONPATH=src python experiments/ledger.py
 ```
+
+The scripts behind the logged experiments were deleted once their results were
+recorded. Each row's `git` field in `results.jsonl` is the HEAD the run was made
+on; the script was not yet committed there and was committed in the next
+commit. To reproduce a result, use the code at the git sha below:
+
+| Experiment | `git` in results.jsonl | Code at git sha | Command (run at that sha) |
+|---|---|---|---|
+| `trade_filter` | `1b1d1c7f` | `630ae350` | `PYTHONPATH=src uv run --with-requirements requirements.txt --with scikit-learn python experiments/trade_filter.py data_long` |
+| `trade_filter_split` | `630ae350` | `c46cd844` | `PYTHONPATH=src uv run --with-requirements requirements.txt --with scikit-learn python experiments/trade_filter_split.py data_long` |
+| `other_markets` | `630ae350` | `c46cd844` | `PYTHONPATH=src uv run --with-requirements requirements.txt --with duckdb --with scikit-learn python experiments/other_markets.py data_long` |
+| `pit_universe` | `c46cd844` | `32276eb5` | `PYTHONPATH=src uv run --with-requirements requirements.txt --with duckdb --with scikit-learn python experiments/pit_universe.py data_long` |
 
 Rule: fix the pass/fail bar before the first run, record the result either way,
 and never delete a row.
