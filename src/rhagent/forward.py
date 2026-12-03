@@ -58,6 +58,15 @@ _LEGACY = "legacy"
 # without new code -- it's a grep, not a judgement call.
 RETRY_BOUND = 5
 
+# ponytail: ceiling on NEW (post-anchor) dates decided per tick, oldest-first.
+# After a price-cache refresh the undecided tail is ~2 weeks of sessions x 65
+# symbols, which at the measured ~4-7min per 65-symbol date would sit against
+# the 6h Actions cap; 5 dates/tick drains it in ~3 ticks. Dates beyond the cap
+# stay undecided (not frozen) and are picked up oldest-first next tick. The
+# RETRY_BOUND failed-date set is separate and unaffected. Raise toward the job
+# budget if a refresh ever produces more than ~5*days-of-outage backlog.
+MAX_NEW_DATES_PER_TICK = 5
+
 # A recorded day recomputed from unchanged positions and unchanged prices is
 # bit-identical, so any nonzero difference is a real input change, not roundoff
 # -- this is a "not exactly equal" guard with slack for float replay, not a
@@ -110,6 +119,20 @@ def _agent_positions(eval_dir: Path, bars: dict[str, pd.DataFrame],
             decided[s] = dict(prev["pos"])
             stat[s] = dict(prev["status"]) if "status" in prev else \
                 {ts: _LEGACY for ts in prev.index}
+            # GATE: the price cache reaches far deeper than the pos file does.
+            # Bar dates STRICTLY BEFORE the file's first date predate the
+            # forward record -- seed them legacy (pos 0.0, never retried),
+            # exactly like the missing-file anchor. Dates inside the file's
+            # range that it doesn't cover (a late-arriving bar) are NOT seeded:
+            # they stay undecided and are decided normally, oldest-first under
+            # the catch-up cap below. Done BEFORE the failed-date un-freeze so
+            # status=="failed" retries are untouched: a failed row IS in the
+            # file, so the gate never seeds over it.
+            first = prev.index.min()
+            for ts in bars[s].index:
+                if ts < first and ts not in decided[s]:
+                    decided[s][ts] = 0.0
+                    stat[s][ts] = _LEGACY
         else:
             # Anchor: don't back-decide a year of history (that's ~N API calls
             # and isn't "forward"). Seed all but the latest bar flat; decide only
@@ -138,16 +161,38 @@ def _agent_positions(eval_dir: Path, bars: dict[str, pd.DataFrame],
     failed_dates = sorted({ts for s in syms for ts, st in stat[s].items()
                            if st == "failed"}, reverse=True)
     retry = set(failed_dates[:RETRY_BOUND])
+    unfrozen: set[tuple[str, object]] = set()
     for s in syms:
         for ts in retry:
             if stat[s].get(ts) == "failed":
                 del decided[s][ts]
                 del stat[s][ts]
+                unfrozen.add((s, ts))
+
+    # Bounded catch-up: after the gate above, the undecided dates that aren't
+    # retries are interior holes inside a pos file's range plus bar dates newer
+    # than its last date -- the real backlog. Decide at most the OLDEST
+    # MAX_NEW_DATES_PER_TICK of them this tick; the rest stay undecided (NOT
+    # frozen -- they aren't written to pos_*.csv, aren't scored, and the next
+    # tick picks them up oldest-first). Retry dates are decided regardless of
+    # the cap, but ONLY for the (symbol, date) pairs the un-freeze above
+    # actually dropped: on a retry date, every other undecided symbol is
+    # riding another symbol's retry, which would let its pos file jump a
+    # cap-skipped date and freeze it under the next tick's gate.
+    undecided_new = sorted({ts for s in syms for ts in bars[s].index
+                            if ts not in decided[s] and ts not in retry})
+    allowed_new = set(undecided_new[:MAX_NEW_DATES_PER_TICK])
 
     cur = {s: 0.0 for s in syms}
     new_rows = []
     for ts in sorted(set().union(*(b.index for b in bars.values()))):
-        todo = [s for s in syms if ts in bars[s].index and ts not in decided[s]]
+        if ts in allowed_new:
+            todo = [s for s in syms if ts in bars[s].index and ts not in decided[s]]
+        elif ts in retry:
+            todo = [s for s in syms if ts in bars[s].index
+                    and (s, ts) in unfrozen]
+        else:
+            todo = []
         if todo:
             ds = agent.decide_all(todo, {s: bars[s].loc[:ts] for s in todo},
                                   {s: cur[s] for s in todo},
@@ -164,15 +209,21 @@ def _agent_positions(eval_dir: Path, bars: dict[str, pd.DataFrame],
             if ts in decided[s]:
                 cur[s] = decided[s][ts]
 
-    out, excluded, pending = {}, set(), set()
+    out, excluded = {}, set()
+    pending: dict[str, set] = {}
     for s in syms:
         pos = pd.Series(decided[s]).reindex(bars[s].index).astype(float)
         st = pd.Series(stat[s], dtype=object).reindex(bars[s].index).fillna(_LEGACY)
-        pd.DataFrame({"pos": pos, "status": st}).rename_axis("date").to_csv(
-            eval_dir / f"pos_{s}.csv")
+        # Dates skipped by the catch-up cap have no decision: don't write them
+        # (a legacy row here would freeze them forever via `ts in decided[s]`),
+        # don't score them, and hold their successor out like a failed date's --
+        # net_returns fillna(0)s the missing position, so the day after a skip
+        # would otherwise bake in a turnover the eventual decision invalidates.
+        pending[s] = set(pos.index[pos.isna()]) | set(st.index[st == "failed"])
+        pd.DataFrame({"pos": pos, "status": st}).rename_axis("date") \
+            .dropna(subset=["pos"]).to_csv(eval_dir / f"pos_{s}.csv")
         out[s] = pos
         excluded |= set(st.index[st != "ok"])
-        pending |= set(st.index[st == "failed"])
     # SUCCESSOR RULE: net[T] is a function of pos[T-1] as well as pos[T] --
     # net_returns takes turnover from pos.diff(), and in next_open mode that
     # turnover also selects close-to-close vs open-to-close fills. So scoring
@@ -180,12 +231,22 @@ def _agent_positions(eval_dir: Path, bars: dict[str, pd.DataFrame],
     # number the retry will later invalidate: measured 106bp of drift at
     # next_open (7bp at close, which is only the cost term). Hold the successor
     # out until its predecessor settles -- a hole, not a contaminated value,
-    # same principle as the exclusion rule itself. From "failed" only: legacy
-    # rows are never retried (see the un-freeze above), so their positions
-    # cannot change and their successors cannot go stale.
-    if pending:
-        idx = pd.Index(sorted(set().union(*(b.index for b in bars.values()))))
-        nxt = idx.get_indexer(sorted(pending)) + 1
+    # same principle as the exclusion rule itself. From "failed" and cap-skipped
+    # dates only: on-disk legacy rows are never retried (see the un-freeze
+    # above), so their positions cannot change and their successors cannot go
+    # stale -- but a skipped date WILL be decided by a later tick, exactly like
+    # a failed one. The successor is the next bar ON THAT SYMBOL'S OWN index --
+    # symbols' calendars differ, and net_returns diffs positions per symbol, so
+    # a union-calendar successor can name a date the unsettled symbol doesn't
+    # even trade (or miss the one it does).
+    for s in syms:
+        p = sorted(pending[s])
+        if not p:
+            continue
+        idx = bars[s].index
+        loc = idx.get_indexer(p)
+        loc = loc[loc >= 0]
+        nxt = loc + 1
         excluded |= set(idx[nxt[nxt < len(idx)]])
     # Append-only decisions log. `status` ("ok" vs "failed") makes a genuine
     # verdict distinguishable from a parse-fail/timeout/API-error fallback
