@@ -42,6 +42,31 @@ git worktree remove -f /tmp/seed
   restore state, fetch, report `appended N day(s)`, and push `paper-state` only if
   something changed.
 
+## Alerts
+
+Alerting lives in `.github/workflows/paper-run-alert.yml`, not inside the run
+itself — an in-job `if: failure()` step races the 6h cancellation cap and never
+fires on `cancelled` conclusions. Two triggers feed one issue labeled
+`paper-run-failure`:
+
+- **`workflow_run`** fires when `daily-paper-run` finishes on `main` with any
+  conclusion other than `success` (`failure`, `cancelled`, `timed_out`, ...)
+  and opens/comments on the issue with the run URL. A `success` conclusion
+  comments "Recovered" and closes the issue if one is open.
+- **Dead-man's switch** (`37 20 * * 1-5` UTC, after the run's worst case): if no
+  successful `daily-paper-run` in the last 30h — 78h on Mondays to span the
+  weekend — it alerts "No successful daily-paper-run since <timestamp>". This
+  also catches the workflow never starting.
+
+GitHub emails the repo owner/watchers on new issues, so a broken run reaches
+you without watching the Actions tab — though issue emails depend on the
+owner's GitHub watch and notification settings. `workflow_run` alerts run
+from the default branch's copy of `paper-run-alert.yml`, so they only take
+effect once merged to `main`. To test: **Actions → paper-run-alert →
+Run workflow** (`workflow_dispatch`) exercises the dead-man's check; the
+`workflow_run` path fires automatically the next time `daily-paper-run`
+completes.
+
 ## Notes
 
 - **Schedule is UTC.** `17 11 * * 1-5` = 11:17 UTC weekdays. Edit the cron in the
