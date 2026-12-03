@@ -123,7 +123,7 @@ def _forward_leg(eval_dir: Path) -> dict:
     fill_mode is a newer field than cost_bps, so older run.json files fall back
     to "close" — the fill every record used before fill_mode was written.
     """
-    if not (eval_dir / "run.json").exists():
+    if not ((eval_dir / "run.json").exists() and (eval_dir / "returns.csv").exists()):
         return {"symbols": [], "days": 0, "ret": 0.0, "pnl": 0.0, "notional": 10_000.0,
                 "costBps": 0.0, "fillMode": "close",
                 "spy": {"return": 0.0, "start": None, "end": None, "n_days": 0}}
@@ -424,7 +424,7 @@ def _build_data(journal: Path) -> dict:
     cfg = load_config()
     forward_dir = journal / "forward"
     g = cfg.limits
-    memory = read_memory()
+    memory = read_memory(journal / "agent_memory.md")
 
     return {
         "updated": f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC}",
@@ -442,7 +442,7 @@ def _build_data(journal: Path) -> dict:
             # regardless of this flag (see the "NO LIVE ORDER PATH" badge).
             "live": not cfg.dry_run,
             "halt": HALT_FILE.exists(), "model": cfg.agent.model,
-            "rejectedOrders": _rejected_order_count(),
+            "rejectedOrders": _rejected_order_count(journal / "paper_orders.jsonl"),
         },
         "forward": {
             "agent": _forward_leg(forward_dir / "agent"),
@@ -583,7 +583,7 @@ th.c,td.c{text-align:center}
   <section class="card">
     <div class="hdr" style="align-items:center">
       <div><h3>Runbook</h3><div class="mu" style="font-size:12px">Every command that drives this system. Click to copy.</div></div>
-      <div class="hdr" style="align-items:center;gap:10px"><span id="trigger-status" class="m mu" style="font-size:11px"></span><button id="trigger-btn" class="btn">Run new research run</button></div>
+      <div class="hdr" style="align-items:center;gap:10px"></div>
     </div>
     <div id="runbook" class="col" style="gap:8px;margin-top:16px"></div>
   </section>
@@ -910,33 +910,14 @@ function renderExperiments() {
     : '<tr><td colspan="9" class="l mu">no experiments recorded</td></tr>';
 }
 
-async function triggerResearchRun() {
-  const status = $('trigger-status'), btn = $('trigger-btn');
-  btn.disabled = true;
-  status.textContent = 'triggering…';
-  status.style.color = 'var(--muted)';
-  try {
-    const r = await fetch('/api/trigger-run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    const body = r.ok ? {} : await r.json().catch(() => ({}));
-    status.textContent = r.ok ? 'triggered, running on GitHub Actions' : 'failed: ' + (body.error || r.status);
-    status.style.color = r.ok ? 'var(--up)' : 'var(--down)';
-  } catch (e) {
-    status.textContent = 'failed: ' + e.message;
-    status.style.color = 'var(--down)';
-  } finally {
-    btn.disabled = false;
-  }
-}
-
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-copy],[data-recmode],[data-rechide],[data-recrec],[data-healthall],#trigger-btn');
+  const t = e.target.closest('[data-copy],[data-recmode],[data-rechide],[data-recrec],[data-healthall]');
   if (!t) return;
   const d = t.dataset;
   if (d.recmode != null) { ST.recMode = ST.recMode === 'overlay' ? 'table' : 'overlay'; renderRecords(); }
   else if (d.rechide != null) { ST.recHidden.has(d.rechide) ? ST.recHidden.delete(d.rechide) : ST.recHidden.add(d.rechide); renderRecords(); }
   else if (d.recrec != null) { ST.expandedRec = ST.expandedRec === d.recrec ? null : d.recrec; renderRecords(); }
   else if (d.healthall != null) { ST.healthAll = !ST.healthAll; renderHealth(); }
-  else if (t.id === 'trigger-btn') { triggerResearchRun(); }
   else if (d.copy != null) {
     const i = Number(d.copy);
     if (navigator.clipboard) navigator.clipboard.writeText(DATA.runbook[i][1]).catch(() => {});
