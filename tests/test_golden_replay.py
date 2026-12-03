@@ -54,5 +54,8 @@ def test_golden_replay_matches_fixture(tmp_path):
     got = _load_script().replay(tmp_path / "data", tmp_path / "out", ticks=20)
     want = json.loads(FIXTURE.read_text())
     assert data_hash == want["_synthetic_data"], "synthetic bar generator drifted"
-    assert set(got) == set(want["outputs"])
-    assert got == want["outputs"]
+    # pandas 3 writes CSV floats at full repr precision and pandas 2 at fewer digits, so
+    # the same numbers hash differently; both sets were generated on main's code.
+    expected = want["outputs_pandas3"] if pd.__version__.split(".")[0] == "3" else want["outputs"]
+    assert set(got) == set(expected)
+    assert got == expected
