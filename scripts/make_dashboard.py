@@ -1,977 +1,1178 @@
-"""Render the trading system into a single self-contained HTML dashboard.
+"""Render the forward paper-trade record into a single self-contained HTML page.
 
-The four judged forward records, today's decisions, agent memory, guardrails,
-experiments and health checks — one static page with a small vanilla-JS layer.
+Public by default: the embedded page contains ONLY allowlisted aggregates
+computed from journal/forward/*/returns.csv, pos_*.csv, run.json, the price
+cache, bars.yaml and experiments/results.jsonl. It never reads
+journal/agent_memory.md, decisions.jsonl, paper_orders.jsonl or
+paper_account.json -- those feed the --private Tickets tab only, which is
+never built by CI.
 
-    python scripts/make_dashboard.py                 # writes journal/dashboard.html
-    python scripts/make_dashboard.py --open          # also open in a browser
+    python scripts/make_dashboard.py --out site/index.html           # public
+    python scripts/make_dashboard.py --private --out .tmp/private.html
 
-Reads the ledgers under journal/forward/ and journal/; reuses
-rhagent.evaluate so the numbers match the CLI report exactly.
-
-PAYLOAD CONTRACT -- keys added to the dict _build_data returns (every older key
-and its shape is unchanged). Floats are raw (the page formats them); dates are
-"YYYY-MM-DD" strings; a section that cannot be built yields the empty value
-below AND an entry in `health` (level "warn", id "build:<key>"); it never raises.
-
-  asOf         str | null          date of the newest bar in data/SPY.csv.
-  records      list[Record], always 4, in order: mean_reversion_real,
-               mean_reversion, agent, agent_ctx. Record =
-               {id: str, label: str, kind: "rule"|"agent", basis: str, note: str,
-                missing: bool,   # true: returns.csv absent, empty or unreadable
-                days: int|null, start: str|null, end: str|null,
-                totalReturn: float|null, sharpe: float|null,
-                sharpeNeeds: int|null,   # min return-days; set only when sharpe is null on a non-missing record
-                maxDrawdown: float|null,   # <= 0
-                spyReturn: float|null,     # SPY buy-and-hold over [start, end]
-                lastNet: float|null,       # last recorded day's return
-                behind: int|null,          # SPY bars after `end`, minus 1, floor 0; null if no SPY data
-                curve: {dates: [str], equity: [float]},   # equity[0] = 1 + first net
-                decisions: {ok: int, failed: int} | null}
-               decisions: agent kinds only; final status per (date, symbol);
-               a row with no status (legacy) counts as neither.
-               null for rule kinds. A missing record has every nullable field null,
-               curve {dates: [], equity: []}, decisions null.
-  today        {date: str|null,    # = asOf
-                agents: [{id, date: str, long: int, short: int, flat: int, failed: int,
-                          changes: [{symbol, from: float, to: float, reason: str|null}]}],
-                       # ids agent, agent_ctx in that order; [] on failure; a record
-                       # with no pos files is omitted. long/short/flat count only
-                       # status-ok rows on `date`; failed rows hold the prior position
-                       # and are counted in `failed`. changes (max 15, biggest move
-                       # first) compare ok rows to the previous decided date (absent = 0).
-                rule: {date: str, held: [str], entered: [str], exited: [str]} | null,
-                       # mean_reversion_real's target positions, newest bar vs the
-                       # one before; held = long on the newest bar.
-                paper: {date: str, orders: int, accepted: int, rejected: int,
-                        rejectReasons: {reason: count}, halted: bool,
-                        haltReason: str|null,
-                        account: {date, cashUsd, realizedPnlTodayUsd,
-                                  positions: [str]} | null} | null}
-                       # newest paper tick in journal/paper_orders.jsonl.
-  memory       {date: str|null, bullets: [str], legacy: bool, archiveEntries: int}
-               # empty value: {date: null, bullets: [], legacy: false, archiveEntries: 0}
-  experiments  list[{created, experiment, variant, sharpe, ciLo, ciHi, annReturn,
-               maxDrawdown, start, end, note}], newest first; [] if none.
-  health       list[{id: str, level: "ok"|"warn"|"bad", title: str, detail: str}]
-  healthLevel  "ok"|"warn"|"bad"   the worst level in `health` ("ok" if it is empty).
+Every section degrades to an empty/unknown state on missing or corrupt
+input; a build must never raise.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
+import math
 import sys
 import webbrowser
-from datetime import datetime, timedelta, timezone
+from datetime import date
 from html import escape
 from pathlib import Path
+
+import pandas as pd
+import yaml
 
 # src-layout: make the rhagent package importable when run as a script.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import pandas as pd  # noqa: E402
-
-from rhagent.config import load as load_config  # noqa: E402
-from rhagent.evaluate import (  # noqa: E402
-    MIN_RETURN_DAYS_FOR_SHARPE,
-    aggregate,
-    load_run,
-    spy_benchmark,
-)
-from rhagent.data import get_bars  # noqa: E402
-from rhagent.forward import _agent_outage, _latest_decisions, _positions  # noqa: E402
+from rhagent.evaluate_robust import bootstrap_sharpe_ci  # noqa: E402
 from rhagent.memory import archive_path, read_memory  # noqa: E402
 
-HALT_FILE = Path("HALT")
+REPO = Path(__file__).resolve().parents[1]
 
-# GitHub renders this badge live, so the static page shows CI state with no JS.
-_ACTIONS_URL = ("https://github.com/udayjain2102/papertrading-model-"
-                "/actions/workflows/daily-paper-run.yml")
+_ACTIONS_URL = ("https://github.com/udayjain2102/agentic-paper-trading/"
+                "actions/workflows/daily-paper-run.yml")
 
-def _rows(path: Path) -> list[dict]:
-    return [json.loads(x) for x in path.read_text().splitlines() if x.strip()] if path.exists() else []
+# Narrow tolerance for threshold/tie checks: compounded floats land a few ulp
+# off exact boundaries (e.g. -3.00% computing as -0.030000000000000027), which
+# must not flip a verdict.
+_EPS = 1e-9
 
-
-_RUNBOOK = [
-    ("daily forward tick", "PYTHONPATH=src .venv/bin/python -m rhagent.forward"),
-    ("unattended daily loop", "scripts/paper_cron.sh"),
-    ("rebuild this page", ".venv/bin/python scripts/make_dashboard.py --open"),
-    ("run the tests", ".venv/bin/python -m pytest"),
+# The bar, written down (README, 2026-09-03). Judge dates and day counts are
+# transcribed from that section; the criteria themselves are evaluated in code
+# below, never hardcoded. mean_reversion is the pinned continuity record: it
+# has no bar and no judgment.
+RECORDS = [
+    {"id": "mean_reversion_real", "label": "Mean reversion · honest basis",
+     "basis": "7 bp cost · next-open fill",
+     "note": "The honest rule number: real costs and a fill you could actually get.",
+     "judge": date(2027, 2, 2), "required_days": 110},
+    {"id": "agent", "label": "Agent",
+     "basis": "config cost · config fill",
+     "note": "A language model picks long, short or flat for each stock on a fixed list every day.",
+     "judge": date(2027, 2, 2), "required_days": 90},
+    {"id": "agent_ctx", "label": "Agent + market context",
+     "basis": "config cost · config fill",
+     "note": "The same agent, also shown a market-context block (SPY moves, breadth, momentum rank).",
+     "judge": date(2027, 3, 2), "required_days": 90},
+    {"id": "mean_reversion", "label": "Mean reversion · pinned basis",
+     "basis": "1 bp cost · close fill",
+     "note": "Flattering fills, kept only for continuity with older numbers. No bar; not judged.",
+     "judge": None, "required_days": None},
 ]
 
+# Head-to-head pairs from the bar: (challenger, reference). agent_ctx is also
+# compared against the control agent (criterion 4).
+SHARED_PAIRS = [("agent", "mean_reversion_real"),
+                ("agent_ctx", "mean_reversion_real"),
+                ("agent_ctx", "agent")]
 
-def _rejected_order_count(journal_path: Path = Path("journal/paper_orders.jsonl")) -> int:
-    """Real count of order_rejected events ever journaled by executor.py.
-    Absent file means the paper-run journal has never been written -- that is
-    genuinely zero rejections, not a fabricated figure."""
-    if not journal_path.exists():
-        return 0
-    n = 0
-    for line in journal_path.read_text().splitlines():
-        if not line.strip():
-            continue
-        if json.loads(line).get("event") == "order_rejected":
-            n += 1
-    return n
+STAGES = ["idea", "spec", "backtest", "forward", "judged", "retired"]
+AGENT_RECORDS = ("agent", "agent_ctx")
+_TICKET_LIMIT = 30
+_COST_FALLBACK_BPS = 7.0
 
 
-def _empty_leg() -> dict:
-    return {"symbols": [], "days": 0, "ret": 0.0, "pnl": 0.0, "notional": 10_000.0,
-            "costBps": None, "fillMode": None,
-            "spy": {"return": 0.0, "start": None, "end": None, "n_days": 0}}
+# ---------------------------------------------------------------------------
+# small helpers
+# ---------------------------------------------------------------------------
 
-
-def _leg_basis(meta: dict) -> dict:
-    if meta.get("cost_bps") is None:
-        return {"costBps": None, "fillMode": meta.get("fill_mode")}
-    return {"costBps": float(meta["cost_bps"]), "fillMode": meta.get("fill_mode", "close")}
-
-
-def _forward_leg(eval_dir: Path) -> dict:
-    """One forward track (agent / baseline / honest-fill baseline).
-
-    fill_mode is a newer field than cost_bps, so older run.json files fall back
-    to "close" — the fill every record used before fill_mode was written. With
-    no cost_bps on record, cost and fill are None and the page says "unknown".
-    """
-    if not ((eval_dir / "run.json").exists() and (eval_dir / "returns.csv").exists()):
-        meta = json.loads((eval_dir / "run.json").read_text()) if (eval_dir / "run.json").exists() else {}
-        return {**_empty_leg(), **_leg_basis(meta)}
-    meta, trades, net = load_run(eval_dir)
-    a = aggregate(trades, net)
-    notional = float(meta.get("notional", 10_000.0))
-    return {
-        "symbols": meta.get("symbols", []), "days": len(net), "ret": a["total_return"],
-        "pnl": notional * a["total_return"], "notional": notional,
-        **_leg_basis(meta), "spy": spy_benchmark(net.index),
-    }
-
-
-# ---- data layer for the single-page overview (see PAYLOAD CONTRACT above) ----
-
-_EXPERIMENTS = Path(__file__).resolve().parents[1] / "experiments" / "results.jsonl"
-_LEVELS = ["ok", "warn", "bad"]
-_RECORDS = [  # (id, label, kind, basis, note)
-    ("mean_reversion_real", "Rule, honest fill", "rule", "7 bp · next-open fill",
-     "The honest rule number: 7 bp costs, filled at the next open."),
-    ("mean_reversion", "Rule, 1 bp", "rule", "1 bp · close fill",
-     "Flattering: 1 bp cost and a same-close fill; kept only for continuity with older numbers."),
-    ("agent", "Agent", "agent", "7 bp · next-open fill",
-     "A language model picks long, short or flat for each stock on a fixed list every day."),
-    ("agent_ctx", "Agent + market context", "agent", "7 bp · next-open fill",
-     "The same agent, also shown a market-context block (SPY moves, breadth, momentum rank)."),
-]
-
-
-def _safe(health: list, key: str, empty, fn, *args):
-    """fn(*args), or `empty` plus a health entry -- a dashboard number must never fail the run."""
-    try:
-        return fn(*args)
-    except Exception as e:  # noqa: BLE001
-        health.append({"id": f"build:{key}", "level": "warn",
-                       "title": f"{key} could not be built", "detail": f"{type(e).__name__}: {e}"})
-        return empty
-
-
-def _spy_dates(data_dir: Path) -> list:
-    path = data_dir / "SPY.csv"
+def _rows_jsonl(path: Path) -> list[dict]:
+    """Parse a jsonl file line-by-line; bad lines and missing files yield []."""
     if not path.exists():
         return []
-    return sorted(pd.read_csv(path, parse_dates=["date"])["date"])
-
-
-def _decision_counts(eval_dir: Path) -> dict:
-    latest = _latest_decisions(eval_dir)
-    status = [r.get("status") for r in latest.values()]
-    return {"ok": status.count("ok"), "failed": sum(s not in ("ok", None) for s in status)}
-
-
-def _empty_record(spec: tuple) -> dict:
-    rid, label, kind, basis, note = spec
-    return {"id": rid, "label": label, "kind": kind, "basis": basis, "note": note,
-            "missing": True, "days": None, "start": None, "end": None, "totalReturn": None,
-            "sharpe": None, "sharpeNeeds": None, "maxDrawdown": None, "spyReturn": None,
-            "lastNet": None, "behind": None, "curve": {"dates": [], "equity": []},
-            "decisions": None}
-
-
-def _record(spec: tuple, forward_dir: Path, spy_dates: list, data_dir: Path) -> dict:
-    out = _empty_record(spec)
-    eval_dir = forward_dir / spec[0]
-    if not (eval_dir / "returns.csv").exists():
-        return out
-    net = pd.read_csv(eval_dir / "returns.csv", parse_dates=["date"]).set_index("date")["net"].astype(float)
-    if not len(net):
-        return out
-    a = aggregate(pd.DataFrame(), net)
-    spy = spy_benchmark(net.index, data_dir)
-    end = net.index[-1]
-    out.update({
-        "missing": False, "days": a["n_return_days"],
-        "start": str(net.index[0])[:10], "end": str(end)[:10],
-        "totalReturn": a["total_return"], "sharpe": a["sharpe"],
-        "sharpeNeeds": MIN_RETURN_DAYS_FOR_SHARPE if a["sharpe"] is None else None,
-        "maxDrawdown": a["max_drawdown"],
-        "spyReturn": spy["return"] if spy["n_days"] else None,
-        "lastNet": float(net.iloc[-1]),
-        "behind": max(0, sum(d > end for d in spy_dates) - 1) if spy_dates else None,
-        "curve": {"dates": [str(d)[:10] for d in net.index],
-                  "equity": [float(v) for v in (1.0 + net).cumprod()]},
-        "decisions": _decision_counts(eval_dir) if spec[2] == "agent" else None,
-    })
+    out = []
+    for line in path.read_text().splitlines():
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except Exception:  # noqa: BLE001
+            continue
+        if isinstance(obj, dict):   # skip nulls, arrays and scalars
+            out.append(obj)
     return out
 
 
-def _today_agent(forward_dir: Path, rid: str) -> dict | None:
-    eval_dir = forward_dir / rid
+def _pct(x: float | None, dp: int = 2) -> str:
+    return "—" if x is None else f"{x * 100:+.{dp}f}%"
+
+
+def _esc(x) -> str:
+    return escape(str(x))
+
+
+def _bdays_between(start: date, end: date) -> int:
+    """Weekday sessions d with start < d <= end (0 when end <= start)."""
+    if end <= start:
+        return 0
+    return len(pd.bdate_range(pd.Timestamp(start) + pd.Timedelta(days=1),
+                              pd.Timestamp(end)))
+
+
+# ---------------------------------------------------------------------------
+# record statistics (the judged numbers)
+# ---------------------------------------------------------------------------
+
+def _load_returns(eval_dir: Path) -> pd.Series:
+    path = eval_dir / "returns.csv"
+    if not path.exists():
+        return pd.Series(dtype=float)
+    try:
+        df = pd.read_csv(path)
+        if "date" not in df or "net" not in df or not len(df):
+            return pd.Series(dtype=float)
+        df["date"] = pd.to_datetime(df["date"], errors="coerce")
+        df["net"] = pd.to_numeric(df["net"], errors="coerce")
+        df = df.dropna(subset=["date", "net"])
+        df = df[df["net"].map(math.isfinite)]
+        if not len(df):
+            return pd.Series(dtype=float)
+        return df.set_index("date")["net"].astype(float).sort_index()
+    except Exception:  # noqa: BLE001
+        return pd.Series(dtype=float)
+
+
+def _cum(net: pd.Series) -> float | None:
+    if not len(net):
+        return None
+    return float((1 + net).prod() - 1)
+
+
+def _max_drawdown(net: pd.Series) -> float | None:
+    if not len(net):
+        return None
+    eq = (1 + net).cumprod()
+    return float((eq / eq.cummax() - 1).min())
+
+
+def _record_stats(eval_dir: Path) -> dict:
+    net = _load_returns(eval_dir)
+    ci = bootstrap_sharpe_ci(net) if len(net) else (None, None)
+    return {"net": net, "days": int(len(net)),
+            "start": str(net.index[0].date()) if len(net) else None,
+            "end": str(net.index[-1].date()) if len(net) else None,
+            "totalReturn": _cum(net), "maxDrawdown": _max_drawdown(net),
+            "sharpeCi": [ci[0], ci[1]] if ci[0] is not None else None}
+
+
+def _shared(a: pd.Series, b: pd.Series) -> dict:
+    """Compounded cumulative return of each series on the intersection of dates."""
+    if not len(a) or not len(b):
+        return {"days": 0, "a": None, "b": None}
+    both = pd.concat({"a": a, "b": b}, axis=1, sort=False).dropna()
+    return {"days": int(len(both)),
+            "a": _cum(both["a"]) if len(both) else None,
+            "b": _cum(both["b"]) if len(both) else None}
+
+
+def _excluded_rate(eval_dir: Path) -> dict | None:
+    """Share of candidate days the forward scorer held out of the net series.
+
+    Mirrors rhagent.forward's exclusion + successor rules, computed from the
+    pos_*.csv files alone:
+      * window: [first day any symbol has a non-legacy row,
+                 last potentially scorable session -- the newest non-legacy
+                 pos row, so trailing failures after the last scored day
+                 still count]. The seeded/legacy prefix is not candidate.
+      * candidate day: a session in the window where at least one symbol has
+                 a non-legacy row. (Blank status cells read as 'legacy'; blank
+                 pos cells are undecided dates, i.e. pending.)
+      * excluded day: a candidate day where ANY symbol's status is not 'ok'
+                 (the scorer drops a day when any leg's verdict is missing),
+                 OR the day is the successor of a pending date -- pending =
+                 status 'failed' or a missing pos -- on that symbol's own row
+                 index. The scorer holds the session after a failure out too,
+                 because its P&L is computed against a position the retry will
+                 change. A skipped date leaves no row, so the successor is
+                 approximated as the next row date on that symbol's file.
+    Returns {"candidate": n, "excluded": m, "rate": r} or None when there are
+    no candidate days.
+    """
     frames = []
+    lo = hi = None
     for f in sorted(eval_dir.glob("pos_*.csv")):
-        df = pd.read_csv(f)
+        try:
+            df = pd.read_csv(f, parse_dates=["date"])
+        except Exception:  # noqa: BLE001
+            continue
         if "status" not in df:
-            df["status"] = "ok"  # rows seeded before the status column existed
-        df["symbol"] = f.stem[len("pos_"):]
+            df["status"] = "legacy"
+        df["status"] = df["status"].fillna("legacy")
+        df["pos"] = (pd.to_numeric(df["pos"], errors="coerce")
+                     if "pos" in df else float("nan"))
         frames.append(df)
-    if not frames:
+        nl = df.loc[df["status"] != "legacy", "date"]
+        if len(nl):
+            lo = nl.min() if lo is None else min(lo, nl.min())
+            hi = nl.max() if hi is None else max(hi, nl.max())
+    if lo is None:
         return None
-    pos = pd.concat(frames)
-    dates = sorted(pos["date"].unique())
-    date = dates[-1]
-    prev = pos[pos["date"] == dates[-2]].set_index("symbol")["pos"] if len(dates) > 1 else pd.Series(dtype=float)
-    cur = pos[pos["date"] == date]
-    ok = cur[cur["status"] == "ok"]
-    reasons = {s: r.get("reason") for (d, s), r in _latest_decisions(eval_dir).items() if d == date}
-    changes = [{"symbol": r.symbol, "from": float(prev.get(r.symbol, 0.0)), "to": float(r.pos),
-                "reason": reasons.get(r.symbol)}
-               for r in ok.itertuples() if float(r.pos) != float(prev.get(r.symbol, 0.0))]
-    changes.sort(key=lambda c: (-abs(c["to"] - c["from"]), c["symbol"]))
-    return {"id": rid, "date": str(date), "long": int((ok["pos"] > 0).sum()),
-            "short": int((ok["pos"] < 0).sum()), "flat": int((ok["pos"] == 0).sum()),
-            "failed": int(len(cur) - len(ok)), "changes": changes[:15]}
-
-
-def _today_agents(forward_dir: Path) -> list:
-    return [a for a in (_today_agent(forward_dir, rid) for rid in ("agent", "agent_ctx")) if a]
-
-
-def _today_rule(cfg, data_dir: Path) -> dict | None:
-    """Same call rhagent.paper_run makes for the rule's target positions."""
-    bars = get_bars(list(cfg.strategy.universe), "", "", fetch=lambda *a: {}, cache_dir=data_dir)
-    pos, _ = _positions(cfg, cfg.strategy.name, bars, Path())
-    pos = {s: p for s, p in pos.items() if len(p)}
-    if not pos:
+    per_date: dict = {}
+    successors = set()
+    for df in frames:
+        df = df[(df["date"] >= lo) & (df["date"] <= hi)]
+        pending = sorted(set(df.loc[(df["status"] == "failed")
+                                    | df["pos"].isna(), "date"]))
+        own_dates = sorted(set(df["date"]))
+        for p in pending:  # next session on THIS symbol's own index
+            later = [d for d in own_dates if d > p]
+            if later:
+                successors.add(later[0])
+        for d, st in zip(df["date"], df["status"]):
+            per_date.setdefault(d, []).append(st)
+    cand = {d for d, sts in per_date.items() if any(s != "legacy" for s in sts)}
+    if not cand:
         return None
-    last = {s: (float(p.iloc[-1]), float(p.iloc[-2]) if len(p) > 1 else 0.0) for s, p in pos.items()}
-    return {"date": str(max(p.index[-1] for p in pos.values()))[:10],
-            "held": sorted(s for s, (now, _) in last.items() if now > 0),
-            "entered": sorted(s for s, (now, was) in last.items() if now > 0 >= was),
-            "exited": sorted(s for s, (now, was) in last.items() if was > 0 >= now)}
+    excluded = {d for d in cand
+                if d in successors or any(s != "ok" for s in per_date[d])}
+    return {"candidate": len(cand), "excluded": len(excluded),
+            "rate": len(excluded) / len(cand)}
 
 
-def _today_paper(journal: Path) -> dict | None:
-    """Newest paper tick: the events journaled since the previous paper_run_end /
-    paper_run_halted, closed by the newest one (rhagent.paper_run writes both)."""
-    rows = _rows(journal / "paper_orders.jsonl")
-    ends = [i for i, r in enumerate(rows) if r.get("event") in ("paper_run_end", "paper_run_halted")]
-    if not ends:
+def _criteria(spec: dict, stats: dict, excluded, shared_map) -> list[dict]:
+    """The bar's pass/fail checks, evaluated provisionally (judgment is future)."""
+    rid = spec["id"]
+    out = []
+
+    def chip(key, label, value, ok):
+        out.append({"key": key, "label": label, "value": value, "ok": ok})
+
+    if not len(stats["net"]):
+        return out
+    days, ret, dd = stats["days"], stats["totalReturn"], stats["maxDrawdown"]
+    if spec["required_days"]:
+        chip("days", f"scored days >= {spec['required_days']}",
+             f"{days}", days >= spec["required_days"])
+    if rid == "mean_reversion_real":
+        chip("cum", "cumulative net > 0", _pct(ret),
+             ret is not None and ret > _EPS)
+        ci = stats["sharpeCi"]
+        if ci:
+            chip("sharpeCi", "Sharpe 95% CI lower bound > 0",
+                 f"[{ci[0]:.2f}, {ci[1]:.2f}]", ci[0] > _EPS)
+        else:
+            chip("sharpeCi", "Sharpe 95% CI lower bound > 0", "—", None)
+        chip("maxdd", "max drawdown >= -3%", _pct(dd, 2),
+             dd is not None and dd >= -0.03 - _EPS)
+    else:
+        chip("cum", "cumulative net", _pct(ret), None)
+        chip("maxdd", "max drawdown", _pct(dd, 2), None)
+    if rid in AGENT_RECORDS:
+        ex = excluded or {}
+        chip("excluded", "candidate days excluded < 10%",
+             (f"{ex['rate'] * 100:.1f}% ({ex['excluded']}/{ex['candidate']})"
+              if ex else "—"),
+             (ex["rate"] < 0.10 - _EPS) if ex else None)
+        ref = shared_map.get((rid, "mean_reversion_real"))
+        if ref and ref["days"]:
+            chip("sharedRule", "vs mean_reversion_real on shared days",
+                 f"{_pct(ref['a'])} vs {_pct(ref['b'])} ({ref['days']}d)",
+                 (ref["a"] >= ref["b"] - _EPS)
+                 if ref["a"] is not None and ref["b"] is not None else None)
+        if rid == "agent_ctx":
+            ref2 = shared_map.get(("agent_ctx", "agent"))
+            if ref2 and ref2["days"]:
+                chip("sharedAgent", "vs agent on shared days (must be above)",
+                     f"{_pct(ref2['a'])} vs {_pct(ref2['b'])} ({ref2['days']}d)",
+                     (ref2["a"] > ref2["b"] + _EPS)
+                     if ref2["a"] is not None and ref2["b"] is not None else None)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# staleness, pipeline, ledger, activity
+# ---------------------------------------------------------------------------
+
+def _data_through(data_dir: Path) -> date | None:
+    """Latest bar date anywhere in the price cache."""
+    best = None
+    if not data_dir.is_dir():
         return None
-    end = rows[ends[-1]]
-    tick = rows[(ends[-2] + 1 if len(ends) > 1 else 0):ends[-1]]
-    reasons: dict = {}
-    for r in tick:
-        if r.get("event") == "order_rejected":
-            reasons[r.get("reason")] = reasons.get(r.get("reason"), 0) + 1
-    halted = end["event"] == "paper_run_halted"
-    acct = None
-    if (journal / "paper_account.json").exists():
-        raw = json.loads((journal / "paper_account.json").read_text())
-        acct = {"date": raw.get("date"), "cashUsd": raw.get("cash_usd"),
-                "realizedPnlTodayUsd": raw.get("realized_pnl_today_usd"),
-                "positions": sorted(raw.get("positions", {}))}
-    return {"date": str(end.get("ts", ""))[:10], "orders": int(end.get("n_orders", 0)),
-            "accepted": int(end.get("n_accepted", 0)), "rejected": sum(reasons.values()),
-            "rejectReasons": reasons, "halted": halted,
-            "haltReason": end.get("reason") if halted else None, "account": acct}
+    for f in sorted(data_dir.glob("*.csv")):
+        try:
+            d = pd.read_csv(f, usecols=["date"], parse_dates=["date"])["date"].max()
+        except Exception:  # noqa: BLE001
+            continue
+        if pd.notna(d) and (best is None or d > best):
+            best = d
+    return best.date() if best is not None else None
+
+
+def _load_bars_yaml(path: Path) -> list[dict]:
+    """bars.yaml is hand-edited and dashboard-read-only. Missing/invalid -> []."""
+    if not path.exists():
+        return []
+    try:
+        data = yaml.safe_load(path.read_text()) or {}
+    except Exception:  # noqa: BLE001
+        return []
+    entries = data.get("entries", data) if isinstance(data, dict) else data
+    if not isinstance(entries, list):
+        return []
+    out = []
+    for e in entries:
+        if isinstance(e, dict) and e.get("id"):
+            raw = e.get("spec")
+            if raw is None:
+                spec = None
+            elif isinstance(raw, str) and raw.strip():
+                spec = raw.strip()
+            else:
+                # spec present but not a nonempty string (a YAML list, a
+                # number, ...): render it as an unknown spec, never join it
+                # into a path.
+                spec = "(invalid spec value)"
+            evidence = e.get("evidence")
+            out.append({"id": str(e["id"]),
+                        "stage": str(e.get("stage", "idea")),
+                        "spec": spec or None,
+                        "judge_date": e.get("judge_date"),
+                        "bar": e.get("bar"),
+                        "evidence": [str(x) for x in evidence]
+                        if isinstance(evidence, list) else []})
+    return out
+
+
+def _ledger(path: Path) -> dict:
+    """Aggregates only: how many experiment runs, how many CI-lo > 0."""
+    rows = _rows_jsonl(path)
+    pos = sum(1 for r in rows
+              if isinstance(r.get("sharpe_ci_lo"), (int, float)) and r["sharpe_ci_lo"] > 0)
+    return {"runs": len(rows), "ciPositive": pos}
+
+
+def _activity(records: list, data_through: date | None, today: date) -> list:
+    ev = []
+    for r in records:
+        st = r["stats"]
+        if st["start"]:
+            ev.append({"date": st["start"],
+                       "event": f"{r['label']}: first scored day"})
+        if st["end"]:
+            tail = (f" · {st['days']}/{r['required_days']} toward the bar"
+                    if r["required_days"] else f" · {st['days']} scored days")
+            ev.append({"date": st["end"],
+                       "event": f"{r['label']}: latest scored day{tail}"})
+        if r["judge"]:
+            ev.append({"date": r["judge"].isoformat(),
+                       "event": f"{r['label']}: judgment due"})
+    if data_through:
+        ev.append({"date": data_through.isoformat(),
+                   "event": f"price cache through {data_through.isoformat()}"})
+    ev.sort(key=lambda e: e["date"], reverse=True)
+    return ev[:10]
+
+
+# ---------------------------------------------------------------------------
+# private: decision tickets, order tickets, memory
+# ---------------------------------------------------------------------------
+
+def _ticket_side(f: float, t: float) -> str:
+    """Classify a position move. pos values are targets in {-1, 0, +1}."""
+    if f == 0 and t > 0:
+        return "BUY"
+    if f == 0 and t < 0:
+        return "SHORT"
+    if f > 0 and t == 0:
+        return "SELL"
+    if f < 0 and t == 0:
+        return "COVER"
+    if f * t < 0:
+        return "REVERSE"
+    return "ADJUST"  # same-sign resize, e.g. +1 -> +0.5
+
+
+def _pos_label(v: float) -> str:
+    return "flat" if v == 0 else f"{v:+g}"
+
+
+def _decision_index(eval_dir: Path) -> dict:
+    """(date, symbol) -> the LATEST decisions.jsonl row's fields + attempt count.
+
+    The latest row wins as a unit: a retry's ok row carrying reason:null must
+    not inherit the failed attempt's reason. attempts counts every row seen
+    for the pair. Fields the log does not carry (inputs seen, model name)
+    stay absent and render as '—' on the ticket; nothing is invented.
+    """
+    idx: dict = {}
+    for r in _rows_jsonl(eval_dir / "decisions.jsonl"):
+        key = (str(r.get("date")), str(r.get("symbol")))
+        idx[key] = {"reason": r.get("reason"), "status": r.get("status"),
+                    "model": r.get("model"), "inputs": r.get("inputs"),
+                    "attempts": idx.get(key, {}).get("attempts", 0) + 1}
+    return idx
+
+
+def _finite(x) -> float | None:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _symbol_bars(data_dir: Path, sym: str, cache: dict) -> pd.DataFrame | None:
+    if sym in cache:
+        return cache[sym]
+    path = data_dir / f"{sym}.csv"
+    df = None
+    if path.exists():
+        try:
+            df = pd.read_csv(path, parse_dates=["date"]).sort_values("date")
+        except Exception:  # noqa: BLE001
+            df = None
+    cache[sym] = df
+    return df
+
+
+def _fill_mark(bars: pd.DataFrame | None, decision: str):
+    """(fill_date, fill_open, mark_date, mark_close), each independently '—'.
+
+    Fill = the next session's open after the decision date (the record's
+    next_open basis) -- absent when no later bar exists. Mark = the latest
+    cached close, derived independently so a decision on the newest cached
+    date still shows that day's close.
+    """
+    fill_date = fill_px = mark_date = mark_px = None
+    if bars is not None and len(bars) and "date" in bars:
+        after = bars[bars["date"] > pd.Timestamp(decision)]
+        if len(after):
+            row = after.iloc[0]
+            fill_date = str(row["date"].date())
+            fill_px = _finite(row["open"]) if "open" in bars else None
+        last = bars.iloc[-1]
+        mark_date = str(last["date"].date())
+        mark_px = _finite(last["close"]) if "close" in bars else None
+    return fill_date, fill_px, mark_date, mark_px
+
+
+def _sessions_held(bars: pd.DataFrame | None, start: str | None,
+                   end: str | None, *, closed: bool) -> int | None:
+    """Sessions a position was exposed: bar dates in [start, end) once closed
+    (a position filled at the open of `start` and exited at the open of `end`
+    saw the sessions start..end-1), [start, end] while still open."""
+    if bars is None or not len(bars) or not start or not end:
+        return None
+    s, e = pd.Timestamp(start), pd.Timestamp(end)
+    if closed:
+        return int(((bars["date"] >= s) & (bars["date"] < e)).sum())
+    return int(((bars["date"] >= s) & (bars["date"] <= e)).sum())
+
+
+def _ticket(rid: str, sym: str, side: str, move: str, d: str,
+            fill_date, fill_px, mark_date, mark_px, cost_bps: float,
+            net, held, dec: dict, last_scored) -> dict:
+    return {"rid": rid, "sym": sym, "side": side, "date": d,
+            "move": move, "fillDate": fill_date, "fill": fill_px,
+            "markDate": mark_date, "mark": mark_px, "costBps": cost_bps,
+            "net": net, "held": held,
+            "reason": dec.get("reason"), "status": dec.get("status"),
+            "attempts": dec.get("attempts") or None,
+            "model": dec.get("model"), "inputs": dec.get("inputs"),
+            "notScored": last_scored is None or d > last_scored,
+            "evidence": [f"journal/forward/{rid}/pos_{sym}.csv",
+                         f"journal/forward/{rid}/decisions.jsonl",
+                         f"journal/forward/{rid}/returns.csv"]}
+
+
+def _decision_tickets(journal: Path, data_dir: Path) -> list[dict]:
+    """Tickets for position changes on ok rows of agent pos_*.csv files.
+
+    Moves are derived against the last RECORDED target (any status -- a
+    +1,legacy row followed by 0,ok is a real SELL whose entry price is simply
+    unknown). Blank pos cells are skipped without touching the prior target.
+    A reversal emits two tickets: the closing leg (realized at the exit
+    fill, both fees) and the opening leg (unrealized at the latest close,
+    finalized retroactively if the position later closes -- an entry ticket
+    never keeps accruing after its exit). Newest first, capped.
+    """
+    forward_dir = journal / "forward"
+    bars_cache: dict = {}
+    tickets: list[dict] = []
+    for rid in AGENT_RECORDS:
+        eval_dir = forward_dir / rid
+        if not eval_dir.is_dir():
+            continue
+        last_scored = _record_stats(eval_dir)["end"]
+        cost_bps = _COST_FALLBACK_BPS
+        run_json = eval_dir / "run.json"
+        if run_json.exists():
+            try:
+                cost_bps = float(json.loads(run_json.read_text()).get(
+                    "cost_bps", _COST_FALLBACK_BPS))
+            except Exception:  # noqa: BLE001
+                pass
+        cost = cost_bps / 1e4
+        dec = _decision_index(eval_dir)
+        for f in sorted(eval_dir.glob("pos_*.csv")):
+            sym = f.stem[len("pos_"):]
+            try:
+                df = pd.read_csv(f).sort_values("date")
+            except Exception:  # noqa: BLE001
+                continue
+            if "status" not in df:
+                df["status"] = "legacy"
+            prev, open_leg = None, None
+            for row in df.itertuples():
+                to = _finite(getattr(row, "pos", None))
+                if to is None:
+                    continue          # unknown target: skip, keep prior
+                d = str(row.date)[:10]
+                frm = prev if prev is not None else 0.0
+                status = row.status if isinstance(row.status, str) else "legacy"
+                if status == "ok" and to != frm:
+                    bars = _symbol_bars(data_dir, sym, bars_cache)
+                    fill_date, fill_px, mark_date, mark_px = _fill_mark(bars, d)
+                    dj = dec.get((d, sym), {})
+                    closing = frm != 0 and (to == 0 or (to > 0) != (frm > 0))
+                    opening = to != 0 and (frm == 0 or (to > 0) != (frm > 0))
+                    if closing:
+                        realized = held = None
+                        if open_leg is not None:
+                            if open_leg["fill"] and fill_px:
+                                realized = open_leg["dir"] * (
+                                    fill_px / open_leg["fill"] - 1) - 2 * cost
+                            held = _sessions_held(bars, open_leg["fill_date"],
+                                                  fill_date, closed=True)
+                            if open_leg["ticket"] is not None:
+                                # the trade is closed: finalize the entry
+                                # ticket's net/held instead of letting it
+                                # accrue against later marks.
+                                open_leg["ticket"]["net"] = realized
+                                open_leg["ticket"]["held"] = held
+                        tickets.append(_ticket(
+                            rid, sym,
+                            "SELL" if frm > 0 else "COVER",
+                            f"{_pos_label(frm)} → flat", d,
+                            fill_date, fill_px, mark_date, mark_px,
+                            cost_bps, realized, held, dj, last_scored))
+                    if opening:
+                        unreal = held_new = None
+                        if fill_px and mark_px:
+                            unreal = ((1 if to > 0 else -1)
+                                      * (mark_px / fill_px - 1) - cost)
+                        held_new = _sessions_held(bars, fill_date, mark_date,
+                                                  closed=False)
+                        t = _ticket(
+                            rid, sym,
+                            "BUY" if to > 0 else "SHORT",
+                            f"flat → {_pos_label(to)}", d,
+                            fill_date, fill_px, mark_date, mark_px,
+                            cost_bps, unreal, held_new, dj, last_scored)
+                        tickets.append(t)
+                        open_leg = {"dir": 1 if to > 0 else -1, "fill": fill_px,
+                                    "fill_date": fill_date, "ticket": t}
+                    elif to == 0:
+                        open_leg = None
+                    # same-sign resize (ADJUST): the leg continues unchanged
+                prev = to
+    tickets.sort(key=lambda t: t["date"], reverse=True)
+    return tickets[:_TICKET_LIMIT]
+
+
+def _order_tickets(journal: Path) -> list[dict]:
+    out = []
+    for r in _rows_jsonl(journal / "paper_orders.jsonl"):
+        ev = r.get("event")
+        if ev == "order_placed":
+            status = str(r.get("status") or "filled").upper()
+        elif ev == "order_rejected":
+            status = "REJECTED"
+        else:
+            continue
+        out.append({"ts": str(r.get("ts", "")), "sym": r.get("symbol"),
+                    "side": r.get("side"), "amount": r.get("notional_usd"),
+                    "status": status, "reason": r.get("reason")})
+    out.sort(key=lambda t: t["ts"], reverse=True)
+    return out[:_TICKET_LIMIT]
 
 
 def _memory(journal: Path) -> dict:
     mem_path = journal / "agent_memory.md"
     arch = archive_path(mem_path)
-    lines = read_memory(mem_path).strip().splitlines()
+    text = read_memory(mem_path)
+    lines = text.strip().splitlines()
     return {"date": lines[0][3:].strip() if lines else None,
-            "bullets": [re.sub(r"^[-*•]\s+", "", x.strip()) for x in lines[1:] if x.strip()],
+            "bullets": [ln.lstrip("-*• ").strip() for ln in lines[1:] if ln.strip()],
             "legacy": not arch.exists(),
-            "archiveEntries": ("\n" + arch.read_text()).count("\n## ") if arch.exists() else 0}
+            "archiveEntries": arch.read_text().count("\n## ") if arch.exists() else 0}
 
 
-def _experiments(path: Path) -> list[dict]:
-    rows = _rows(path)
-    order = sorted(range(len(rows)), key=lambda i: (rows[i]["created"], i), reverse=True)
-    return [{"created": r["created"], "experiment": r["experiment"], "variant": r["variant"],
-             "sharpe": r.get("sharpe"), "ciLo": r.get("sharpe_ci_lo"), "ciHi": r.get("sharpe_ci_hi"),
-             "annReturn": r.get("ann_return"), "maxDrawdown": r.get("max_drawdown"),
-             "start": r.get("start"), "end": r.get("end"), "note": r.get("note", "")}
-            for r in (rows[i] for i in order)]
+# ---------------------------------------------------------------------------
+# payload assembly -- the public allowlist lives here
+# ---------------------------------------------------------------------------
+
+def _empty_stats() -> dict:
+    return {"net": pd.Series(dtype=float), "days": 0, "start": None, "end": None,
+            "totalReturn": None, "maxDrawdown": None, "sharpeCi": None}
 
 
-def _item(id_: str, level: str, title: str, detail: str = "") -> dict:
-    return {"id": id_, "level": level, "title": title, "detail": detail}
-
-
-def _chk_records(records: list) -> list:
-    out = []
-    for r in records:
-        rid, b = r["id"], r["behind"]
-        if r["missing"]:
-            out.append(_item(f"record:{rid}", "bad", f"{r['label']}: no record",
-                             "no returns recorded"))
-        elif b is None:
-            out.append(_item(f"record:{rid}", "warn", f"{r['label']}: freshness unknown",
-                             "no SPY bars to compare against"))
-        else:
-            lvl = "ok" if b == 0 else "warn" if b <= 3 else "bad"
-            out.append(_item(f"record:{rid}", lvl,
-                             f"{r['label']}: " + ("up to date" if b == 0 else f"{b} bar(s) behind"),
-                             f"last recorded day {r['end']}"))
-    return out
-
-
-def _chk_outage(forward_dir: Path) -> list:
-    out = []
-    for rid in ("agent", "agent_ctx"):
-        if (forward_dir / rid).exists():
-            down = _agent_outage(forward_dir / rid)
-            out.append(_item(f"outage:{rid}", "bad" if down else "ok",
-                             f"{rid}: " + ("model outage" if down else "deciding"),
-                             "every decision on the newest bar failed" if down else ""))
-    return out
-
-
-def _chk_decisions(forward_dir: Path, today) -> list:
-    """Failed-decision share over the last 30 days, per agent record.
-
-    Cumulative failed counts are meaningless -- retries heal old failures, so
-    the totals in `decisions` only ever grow (agent: 845, agent_ctx: 585 on
-    real data, nearly all healed). What matters is whether decisions are
-    failing NOW: more failures than successes in the window means the record
-    is mostly outage, not signal -- the hole record freshness can't see,
-    because returns.csv keeps appending flat days through an outage.
-    """
-    since = (today - timedelta(days=30)).isoformat()
-    out = []
-    for rid in ("agent", "agent_ctx"):
-        if not (forward_dir / rid / "decisions.jsonl").exists():
-            continue
-        latest = _latest_decisions(forward_dir / rid)
-        rows = [r for (d, _s), r in latest.items() if d >= since]
-        ok = sum(r.get("status") == "ok" for r in rows)
-        failed = sum(r.get("status") not in (None, "ok") for r in rows)
-        total = ok + failed  # legacy rows (no status) count as neither
-        if not total:
-            continue
-        lvl = "bad" if failed > ok else "warn" if failed else "ok"
-        out.append(_item(f"decisions:{rid}", lvl,
-                         f"{rid}: {failed} failed of {total} decisions (30d)",
-                         "failures hold the prior position; healed dates count ok"
-                         if failed else ""))
-    return out
-
-
-def _chk_memory(memory: dict, agent: dict) -> list:
-    out = []
-    if memory["legacy"]:
-        out.append(_item("memory:legacy", "warn", "Memory is the old log",
-                         "reflection has not rewritten the memory yet"))
-    if memory["date"] and agent["end"]:
-        age = (pd.Timestamp(agent["end"]) - pd.Timestamp(memory["date"])).days
-        out.append(_item("memory:fresh", "warn" if age > 3 else "ok",
-                         "Memory " + (f"is {age} days older than the agent record" if age > 3 else "is current"),
-                         f"memory {memory['date']}, agent record ends {agent['end']}"))
-    return out
-
-
-def _chk_data(as_of: str | None, now: datetime) -> list:
-    if as_of is None:
-        return [_item("data:spy", "warn", "No SPY price data", "data/SPY.csv is missing or empty")]
-    age = (pd.Timestamp(now.replace(tzinfo=None)).normalize() - pd.Timestamp(as_of)).days
-    return [_item("data:spy", "warn" if age > 4 else "ok",
-                  "Price data " + (f"is {age} days old" if age > 4 else "is fresh"),
-                  f"newest SPY bar {as_of}")]
-
-
-def _health(records, today, memory, as_of, forward_dir, data_dir, now) -> list:
-    agent = next(r for r in records if r["id"] == "agent")
-    checks = {"records": lambda: _chk_records(records), "outage": lambda: _chk_outage(forward_dir),
-              "decisions": lambda: _chk_decisions(forward_dir, now.date()),
-              "memory": lambda: _chk_memory(memory, agent), "data": lambda: _chk_data(as_of, now)}
-    out: list = []
-    for key, fn in checks.items():
-        out += _safe(out, f"health:{key}", [], fn)
-    return out
-
-
-def _new_sections(journal: Path, cfg, data_dir: Path, now: datetime) -> dict:
-    health = []
+def _build(journal: Path, data_dir: Path, bars_path: Path, ledger_path: Path,
+           today: date) -> dict:
     forward_dir = journal / "forward"
-    spy = _safe(health, "asOf", [], _spy_dates, data_dir)
-    as_of = str(spy[-1])[:10] if spy else None
-    records = [_safe(health, f"record:{spec[0]}", _empty_record(spec), _record, spec, forward_dir, spy, data_dir)
-               for spec in _RECORDS]
-    today = {"date": as_of,
-             "agents": _safe(health, "today.agents", [], _today_agents, forward_dir),
-             "rule": _safe(health, "today.rule", None, _today_rule, cfg, data_dir),
-             "paper": _safe(health, "today.paper", None, _today_paper, journal)}
-    memory = _safe(health, "memory", {"date": None, "bullets": [], "legacy": False, "archiveEntries": 0},
-                   _memory, journal)
-    experiments = _safe(health, "experiments", [], _experiments, _EXPERIMENTS)
-    health += _safe(health, "health", [], _health, records, today, memory, as_of, forward_dir, data_dir, now)
-    level = max((h["level"] for h in health), key=_LEVELS.index, default="ok")
-    return {"asOf": as_of, "records": records, "today": today, "memory": memory,
-            "experiments": experiments, "health": health, "healthLevel": level}
+    problems: list[str] = []
+
+    def safe(key, fn, empty):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001 -- reporting must never raise
+            problems.append(f"{key}: {type(e).__name__}: {e}")
+            return empty
+
+    # --- judged records ---
+    stats_map, excluded_map = {}, {}
+    for spec in RECORDS:
+        rid = spec["id"]
+        st = safe(f"record:{rid}", lambda s=spec: _record_stats(
+            forward_dir / s["id"]), _empty_stats())
+        stats_map[rid] = st
+        if rid in AGENT_RECORDS:
+            excluded_map[rid] = safe(f"excluded:{rid}",
+                                     lambda s=spec: _excluded_rate(
+                                         forward_dir / s["id"]), None)
+    shared_map = {}
+    for a, b in SHARED_PAIRS:
+        shared_map[(a, b)] = safe(f"shared:{a}:{b}",
+                                  lambda a=a, b=b: _shared(stats_map[a]["net"],
+                                                           stats_map[b]["net"]),
+                                  {"days": 0, "a": None, "b": None})
+    records = []
+    for spec in RECORDS:
+        rid = spec["id"]
+        st = stats_map[rid]
+        judge = spec["judge"]
+        to_judge = _bdays_between(today, judge) if judge else None
+        records.append({
+            **spec,
+            "stats": {k: v for k, v in st.items() if k != "net"},
+            "criteria": safe(f"criteria:{rid}",
+                             lambda s=spec, st=st: _criteria(
+                                 s, st, excluded_map.get(s["id"]), shared_map), []),
+            "excluded": excluded_map.get(rid),
+            "toJudgment": to_judge,
+            "projectedDays": (st["days"] + to_judge) if to_judge is not None else None,
+        })
+
+    # --- staleness banner ---
+    last_scored = max((r["stats"]["end"] for r in records if r["stats"]["end"]),
+                      default=None)
+    data_through = safe("dataThrough", lambda: _data_through(data_dir), None)
+    behind = (_bdays_between(data_through, today) if data_through else None)
+
+    # --- pipeline / ledger / activity ---
+    entries = safe("pipeline", lambda: _load_bars_yaml(bars_path), [])
+    for e in entries:  # tolerate spec paths that do not exist on this branch
+        e["specExists"] = bool(e["spec"]) and (REPO / e["spec"]).exists()
+    ledger = safe("ledger", lambda: _ledger(ledger_path),
+                  {"runs": 0, "ciPositive": 0})
+    activity = safe("activity", lambda: _activity(records, data_through, today), [])
+
+    shared_disp = [{"a": a, "b": b, "days": m["days"], "aRet": m["a"],
+                    "bRet": m["b"]} for (a, b), m in shared_map.items()]
+    return {"today": today.isoformat(), "records": records,
+            "lastScored": last_scored, "dataThrough": data_through.isoformat()
+            if data_through else None,
+            "sessionsBehind": behind, "stale": bool(behind is not None and behind > 2),
+            "shared": shared_disp,
+            "pipeline": entries, "ledger": ledger, "activity": activity,
+            "actionsUrl": _ACTIONS_URL, "problems": problems}
 
 
-def _build_data(journal: Path) -> dict:
-    cfg = load_config()
-    forward_dir = journal / "forward"
-    g = cfg.limits
-    health: list = []
-    memory = _safe(health, "reflections", "", read_memory, journal / "agent_memory.md")
-    rejected = _safe(health, "rejectedOrders", None, _rejected_order_count,
-                     journal / "paper_orders.jsonl")
-    forward = {leg: _safe(health, f"forward.{leg}", _empty_leg(), _forward_leg, forward_dir / rid)
-               for leg, rid in (("agent", "agent"), ("baseline", "mean_reversion"),
-                                ("real", "mean_reversion_real"))}
-    sections = _new_sections(journal, cfg, Path("data"), datetime.now(timezone.utc))
-    sections["health"] += health
-    sections["healthLevel"] = max((h["level"] for h in sections["health"]),
-                                  key=_LEVELS.index, default="ok")
+def _build_private(journal: Path, data_dir: Path, problems: list) -> dict:
+    def safe(key, fn, empty):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            problems.append(f"private:{key}: {type(e).__name__}: {e}")
+            return empty
 
-    return {
-        "updated": f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC}",
-        "lockedEngine": cfg.strategy.name if cfg.strategy else "",
-        "lockedOverlay": cfg.strategy.overlay if cfg.strategy else "",
-        "guardrails": {
-            "per_trade_max_usd": g.per_trade_max_usd,
-            "total_deployed_max_usd": g.total_deployed_max_usd,
-            "max_new_positions_per_run": g.max_new_positions_per_run,
-            "max_orders_per_run": g.max_orders_per_run,
-            "daily_loss_limit_usd": g.daily_loss_limit_usd,
-            # "live" reflects the LIVE env var only -- it does NOT mean orders
-            # are ever actually placed. paper_run.py hardcodes MockBroker
-            # unconditionally, so no order path reaches a real broker
-            # regardless of this flag (see the "NO LIVE ORDER PATH" badge).
-            "live": not cfg.dry_run,
-            "halt": HALT_FILE.exists(), "model": cfg.agent.model,
-            "rejectedOrders": rejected,
-        },
-        "forward": forward,
-        "runbook": [list(x) for x in _RUNBOOK],
-        "reflections": memory.split("\n## ")[1:][-3:] if memory else [],
-        "actionsUrl": _ACTIONS_URL,
-        **sections,
-    }
+    return {"tickets": safe("tickets", lambda: _decision_tickets(journal, data_dir), []),
+            "orders": safe("orders", lambda: _order_tickets(journal), []),
+            "memory": safe("memory", lambda: _memory(journal),
+                           {"date": None, "bullets": [], "legacy": False,
+                            "archiveEntries": 0})}
 
 
-_TEMPLATE = r"""<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>__TITLE__</title>
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<style>
-:root{--bg:#0a0a0a;--panel:#111111;--panel2:#171717;--line:#2a2a2a;--line2:#3d3d3d;--fg:#e8e8e6;--muted:#8f8f86;--up:#4af626;--down:#ff3b30;--accent:#00d4ff;--warn:#ffb000;--purple:#b78cff}
+# ---------------------------------------------------------------------------
+# HTML rendering
+# ---------------------------------------------------------------------------
+
+_CSS = """
+:root{--bg:#171614;--panel:#1e1c18;--line:#34312b;--line2:#3b3832;
+--fg:#ece7dc;--sec:#b4aea1;--mut:#a8a295;--mut2:#8f897d;--dim:#6f6a60;
+--acc:#e0b46a;--good:#a6d096;--bad:#f08a78;--warn:#f0a35e}
 *{box-sizing:border-box}
 html,body{margin:0}
-body{background:var(--bg);color:var(--fg);font-family:'IBM Plex Sans',system-ui,sans-serif;font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
-/* faint CRT scanlines over everything -- pointer-events:none keeps it inert */
-body::after{content:"";position:fixed;inset:0;z-index:60;pointer-events:none;background:repeating-linear-gradient(0deg,transparent 0 2px,rgba(0,0,0,.09) 2px 3px);opacity:.35}
-a{color:var(--accent);text-decoration:none}
-::selection{background:rgba(74,166,38,.28)}
-@keyframes drawerIn{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-.m{font-family:'IBM Plex Mono',monospace}
-.mu{color:var(--muted)}
-section{margin-top:30px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:0;padding:20px 22px}
-.card h3,.card h2{margin:0 0 4px;font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase}
-.sub{font-size:12px;color:var(--muted);margin-bottom:16px}
-.grid{display:grid;gap:11px}
-.two{display:grid;gap:20px}
-.col{display:flex;flex-direction:column;gap:14px}
-.hdr{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
-.tile{background:var(--bg);border:1px solid var(--line);border-radius:0;padding:13px 15px}
-.tile .v{font-size:20px;font-weight:700;font-family:'IBM Plex Mono',monospace;letter-spacing:-.01em;overflow-wrap:anywhere}
-.tile .v.sm{font-size:13px;line-height:1.35}
-.tile .k{font-size:10px;color:var(--muted);margin-top:3px;text-transform:uppercase;letter-spacing:.08em;font-family:'IBM Plex Mono',monospace}
-.chipbar{display:flex;gap:5px;background:var(--bg);border:1px solid var(--line);border-radius:0;padding:3px;flex-wrap:wrap}
-.chip{border:none;cursor:pointer;font:600 11px 'IBM Plex Mono',monospace;padding:6px 13px;border-radius:0;background:transparent;color:var(--muted);display:inline-flex;align-items:center;gap:6px;text-transform:uppercase;letter-spacing:.06em;transition:background .12s,color .12s}
-.chip[aria-pressed=true]{background:var(--panel2);color:var(--fg)}
-.chip:hover{color:var(--fg)}
-.tag{padding:2px 9px;border-radius:0;font:700 10px 'IBM Plex Mono',monospace;white-space:nowrap;letter-spacing:.08em;text-transform:uppercase}
-.pill{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font:600 10px 'IBM Plex Mono',monospace;border:1px solid var(--line);background:var(--panel2);color:var(--muted);letter-spacing:.05em;text-transform:uppercase}
-.dot{width:7px;height:7px;border-radius:50%;flex:none;background:currentColor}
-.caret::before{content:"// ";color:var(--accent)}
-table{width:100%;border-collapse:collapse;font-size:12.5px}
-th{padding:8px 10px;font-weight:600;border-bottom:1px solid var(--line);color:var(--muted);text-align:right;white-space:nowrap;font-family:'IBM Plex Mono',monospace;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase}
-td{padding:9px 10px;border-bottom:1px solid var(--line);font-family:'IBM Plex Mono',monospace;text-align:right}
-th.l,td.l{text-align:left}
-th.c,td.c{text-align:center}
-.bar{height:8px;background:var(--bg);border:1px solid var(--line);border-radius:0;overflow:hidden}
-.bar>i{display:block;height:100%;border-radius:0}
-.scroll{overflow-x:auto}
-.scroll::-webkit-scrollbar{height:9px;width:9px}
-.scroll::-webkit-scrollbar-thumb{background:#2b2b2b;border-radius:0}
-.row:hover{background:var(--panel2)}
-.row{cursor:pointer}
-.note{padding:11px 13px;border-radius:0;font-size:11.5px;color:var(--muted);text-wrap:pretty}
-.btn{border:1px solid var(--line);background:var(--panel2);color:var(--fg);cursor:pointer;font:600 11px 'IBM Plex Mono',monospace;padding:8px 16px;border-radius:0;letter-spacing:.06em;text-transform:uppercase;transition:border-color .12s,color .12s}
-.btn:hover{border-color:var(--accent);color:var(--accent)}
-.searchbox{background:var(--bg);border:1px solid var(--line);border-radius:0;color:var(--fg);font:11px 'IBM Plex Mono',monospace;padding:7px 11px;min-width:170px;text-transform:uppercase;letter-spacing:.05em}
-.searchbox:focus{outline:none;border-color:var(--accent)}
-.chartwrap{position:relative}
-#charttip{position:absolute;pointer-events:none;display:none;z-index:30;background:var(--panel2);border:1px solid var(--line2);border-radius:0;padding:6px 9px;font:11px 'IBM Plex Mono',monospace;color:var(--fg);white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.4)}
-#ch{stroke:var(--accent);stroke-width:1;opacity:.6}
-.recdetail{background:var(--bg)}
-.legend-dot{cursor:pointer;opacity:.4;transition:opacity .15s}
-.legend-dot.on{opacity:1}
-</style>
-</head>
-<body>
-<header class="hdr" style="position:sticky;top:0;z-index:20;align-items:center;padding:14px 26px;background:rgba(10,10,10,.88);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)">
-  <div style="line-height:1.15">
-    <div class="m" style="font-weight:700;font-size:15px;letter-spacing:.18em">RHAGENT<span class="mu" style="font-weight:500"> /// TRADING CONTROL ROOM</span></div>
-    <div class="m mu" style="font-size:10px;letter-spacing:.14em;text-transform:uppercase">autonomous US-equities agent · guardrail-enforced · <span id="hdrdate"></span></div>
-  </div>
-  <div id="headerpills" class="hdr" style="align-items:center;gap:8px"></div>
-</header>
-
-<main style="max-width:1240px;margin:0 auto;padding:26px 26px 90px">
-  <div id="healthbanner" style="margin-bottom:16px"></div>
-  <section style="margin-top:0">
-    <h2 class="mu" style="margin:0 0 12px;font-size:12px;letter-spacing:.14em;text-transform:uppercase">The verdict · agent vs baseline · forward paper track</h2>
-    <div id="verdict"></div>
-  </section>
-
-  <section class="card">
-    <div class="hdr" style="align-items:baseline;gap:10px;margin-bottom:6px">
-      <div><h3>Forward records</h3><div class="sub">All four judged paper tracks on one basis where noted. Click a row for its curve; "compare curves" overlays every record.</div></div>
-      <div class="hdr" style="align-items:center;gap:10px"><span id="asof" class="m mu" style="font-size:11px"></span><button id="recmode" class="btn" data-recmode style="padding:6px 12px;font-size:12px">compare curves</button></div>
-    </div>
-    <div class="scroll" id="rectable"><table style="min-width:980px"><thead><tr>
-      <th class="l">record</th><th class="l">basis</th><th>days</th><th class="l">window</th><th>equity</th>
-      <th>total return</th><th>sharpe</th><th>max DD</th><th>vs SPY</th><th>behind</th><th>decisions</th>
-    </tr></thead><tbody id="records"></tbody></table></div>
-    <div id="recoverlay" style="display:none"></div>
-  </section>
-
-  <section class="two" style="grid-template-columns:minmax(0,1.2fr) minmax(0,0.8fr)">
-    <div class="card">
-      <div class="hdr" style="align-items:baseline;gap:10px;margin-bottom:6px">
-        <div><h3>Today</h3><div class="sub" id="todaysub"></div></div>
-      </div>
-      <div id="today" class="col"></div>
-    </div>
-    <div class="card">
-      <div class="hdr" style="align-items:baseline;gap:10px;margin-bottom:6px">
-        <div><h3>Agent memory</h3><div class="sub">The lessons block the agent is (or isn't) running with.</div></div>
-        <span id="memlegacy"></span>
-      </div>
-      <div id="memory" class="col" style="font-size:12.5px"></div>
-    </div>
-  </section>
-
-  <section class="card">
-    <h3>Guardrails · armed</h3><div class="sub">Hard caps enforced in code: the model cannot talk its way past them.</div>
-    <div id="guardrails" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))"></div>
-  </section>
-  <section class="card">
-    <div class="hdr" style="align-items:baseline;gap:10px;margin-bottom:6px">
-      <div><h3>Experiments</h3><div class="sub">Recorded research experiments, newest first.</div></div>
-    </div>
-    <div class="scroll"><table style="min-width:860px"><thead><tr>
-      <th class="l">created</th><th class="l">experiment</th><th class="l">variant</th><th>sharpe</th><th>95% CI</th>
-      <th>ann. return</th><th>max DD</th><th class="l">window</th><th class="l">note</th>
-    </tr></thead><tbody id="experiments"></tbody></table></div>
-  </section>
-
-  <section class="card">
-    <div class="hdr" style="align-items:center">
-      <div><h3>Runbook</h3><div class="mu" style="font-size:12px">Every command that drives this system. Click to copy.</div></div>
-      <div class="hdr" style="align-items:center;gap:10px"></div>
-    </div>
-    <div id="runbook" class="col" style="gap:8px;margin-top:16px"></div>
-  </section>
-
-  <section id="agentnotes" class="card" style="display:none">
-    <h3>Agent's own lessons (self-written)</h3><div class="sub">The agent's current lessons, rewritten after each run.</div>
-    <div id="reflections" class="col" style="gap:10px;font-size:12.5px"></div>
-  </section>
-
-  <footer class="hdr m mu" style="margin-top:40px;padding-top:20px;border-top:1px solid var(--line);font-size:11.5px">
-    <span>rhagent trading harness · journal/forward</span>
-    <span>numbers reproduced from rhagent.evaluate · not investment advice</span>
-  </footer>
-</main>
-
-<script>
-const DATA = __DATA_JSON__;
-const ST = { copied: -1, recMode: 'table', recHidden: new Set(), expandedRec: null, healthAll: false };
-const $ = id => document.getElementById(id);
-// JS-side palette mirror of :root -- SVG presentation attributes and inline
-// styles can't always resolve var(), so chart code references these instead
-// of hardcoded hex. Keep in sync with the :root block above.
-const C = { up:'#4af626', down:'#ff3b30', accent:'#00d4ff', warn:'#ffb000',
-            purple:'#b78cff', muted:'#8f8f86', grid:'#2a2a2a', bg:'#0a0a0a',
-            fg:'#e8e8e6', line:'#3d3d3d' };
-
-const money = (x, dp = 2) => (x < 0 ? '-' : '') + '$' + Math.abs(x).toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
-const signed = (x, dp = 2) => (x >= 0 ? '+' : '') + money(x, dp);
-const pct = (x, dp = 2) => (x >= 0 ? '+' : '') + (x * 100).toFixed(dp) + '%';
-const pctAbs = (x, dp = 1) => (x * 100).toFixed(dp) + '%';
-const ud = x => x >= 0 ? 'var(--up)' : 'var(--down)';
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-// one tile, one chip row, one bucket bar — reused by every panel.
-// `small` shrinks the value type for long unbreakable strings (a model slug),
-// which at 20px wraps to 6 lines and drags the whole tile row taller with it.
-const tile = (v, k, color, small) => `<div class="tile"><div class="v${small ? ' sm' : ''}" style="color:${color || 'var(--fg)'}">${esc(v)}</div><div class="k">${esc(k)}</div></div>`;
-// A 65-name universe printed in full floods every panel it appears in; collapse
-// it the way _run_row already does and keep the full list in the tooltip.
-const universe = syms => !syms || !syms.length ? 'no symbols'
-  : syms.length <= 5 ? syms.join(', ') : `universe (${syms.length})`;
-function renderHeaderPills() {
-  $('hdrdate').textContent = (DATA.asOf || (DATA.updated || '').slice(0, 10));
-  const g = DATA.guardrails, U = 'var(--up)', W = 'var(--warn)', D = 'var(--down)';
-  $('headerpills').innerHTML = `
-    <span class="pill" style="color:${W};border-color:currentColor" title="paper_run.py hardcodes MockBroker unconditionally -- no code path here can place a real order, regardless of the LIVE env var"><span class="dot"></span>NO LIVE ORDER PATH</span>
-    <span class="pill" style="color:${g.halt ? D : U};border-color:currentColor">HALT · ${g.halt ? 'SET' : 'CLEAR'}</span>
-    <a href="${DATA.actionsUrl}"><img src="${DATA.actionsUrl}/badge.svg?branch=main" alt="daily paper-run status"></a>
-    <span class="pill">upd ${esc(DATA.updated)}</span>`;
-}
-
-function renderVerdict() {
-  const { agent, baseline: base, real } = DATA.forward;
-  // Both legs need their own tracked days: a leg with 0 days sits at exactly
-  // $0.00, which would otherwise "beat" a real leg that is merely down a little.
-  const days = Math.min(agent.days, base.days);
-  let badge = 'TOO EARLY TO CALL',
-    note = agent.days && base.days
-      ? `Shortest track has ${days} day(s) logged. Verdict needs weeks of OOS data.`
-      : `${!agent.days ? 'Agent' : 'Baseline'} leg has no forward days logged yet, so there is nothing to compare.`;
-  if (days >= 5) {
-    badge = agent.pnl > base.pnl ? 'AGENT LEADS' : base.pnl > agent.pnl ? 'BASELINE LEADS' : 'TIED';
-    note = `Forward P&L over the tracked window: ${badge.toLowerCase()}.`;
-  }
-  const fill = leg => `${leg.fillMode === 'next_open' ? 'next-open' : leg.fillMode === 'close' ? 'same-close' : 'unknown'} fill @ ${leg.costBps == null ? 'unknown cost' : leg.costBps + 'bp'}`;
-  const sub = leg => `${leg.days} day(s) · bal ${money(leg.notional + leg.pnl, 0)} · net ${pct(leg.ret)} · ${universe(leg.symbols)} · ${fill(leg)}`;
-  const spyLine = leg => leg.spy && leg.spy.start
-    ? `SPY buy&amp;hold ${leg.spy.start}→${leg.spy.end}: <b style="color:var(--fg)">${pct(leg.spy.return)}</b>`
-    : 'SPY buy&amp;hold: not enough tracked days yet';
-  const side = (leg, title, color, align) => `<div style="padding:22px 26px;display:flex;flex-direction:column;gap:6px;text-align:${align}">
-      <div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:${color};font-weight:600">${title}</div>
-      <div class="m" style="font-size:34px;font-weight:700;letter-spacing:-.02em">${money(leg.pnl)}</div>
-      <div class="m mu" style="font-size:12px" title="${esc((leg.symbols || []).join(', '))}">${esc(sub(leg))}</div>
-      <div class="m mu" style="font-size:11px">${spyLine(leg)}</div></div>`;
-  const banner = (color, bg, html) => `<div class="note" style="margin-top:8px;font-size:13px;color:var(--fg);background:${bg};border:1px solid ${color}">${html}</div>`;
-  $('verdict').innerHTML = `
-    <div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:stretch;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden">
-      ${side(agent, 'LLM Agent', 'var(--accent)', 'left')}
-      <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:22px 30px;background:var(--panel2);border-left:1px solid var(--line);border-right:1px solid var(--line);min-width:220px">
-        <div style="padding:6px 16px;border-radius:999px;background:rgba(255,176,0,.12);border:1px solid rgba(255,176,0,.35);color:var(--warn);font-weight:700;font-size:13px">${badge}</div>
-        <div class="mu" style="font-size:12px;text-align:center;max-width:210px;text-wrap:pretty">${esc(note)}</div>
-      </div>
-      ${side(base, 'Mean-Reversion Baseline', 'var(--purple)', 'right')}
-    </div>
-    ${banner('rgba(74,166,38,.22)', 'rgba(74,166,38,.06)', `<b style="color:var(--up)">Research winner locked:</b> ${esc(DATA.lockedEngine)}, gated by the <b>${esc(DATA.lockedOverlay || 'no')}</b> overlay. This is the config the forward track is now paper-trading.`)}
-    ${real.days ? banner('rgba(0,212,255,.22)', 'rgba(0,212,255,.06)', `<b style="color:var(--accent)">Honest-fill record (mean_reversion_real):</b> ${money(real.pnl)} over ${esc(sub(real))}. The baseline above is ${fill(base)}, flattering by comparison, kept only because its track record predates this fill.`) : ''}
-    <div class="mu" style="margin-top:8px;font-size:11px">SPY benchmark is buy-and-hold over each leg's own tracked window; the strategy is not always fully invested, so this isn't an apples-to-apples exposure comparison.</div>`;
-}
-
-function renderGuardrails() {
-  const g = DATA.guardrails;
-  $('guardrails').innerHTML = [
-    ['per-trade max', money(g.per_trade_max_usd, 0)], ['total deployed max', money(g.total_deployed_max_usd, 0)],
-    ['new positions / run', g.max_new_positions_per_run], ['orders / run', g.max_orders_per_run],
-    ['daily realized-loss kill', money(g.daily_loss_limit_usd, 0)],
-    // real, journaled count -- never a hardcoded number.
-    ['order rejections (all-time)', g.rejectedOrders == null ? 'unknown' : String(g.rejectedOrders)],
-    ['model', g.model.split('/').pop(), true],
-  ].map(([k, v, small]) => tile(v, k, 'var(--up)', small)).join('');
-}
-
-function renderRunbook() {
-  $('runbook').innerHTML = DATA.runbook.map(([label, cmd], i) => `
-    <button class="btn" data-copy="${i}" style="text-align:left;display:flex;align-items:center;gap:14px;background:var(--bg)">
-      <span class="mu" style="font-size:12px;min-width:150px;flex:none">${esc(label)}</span>
-      <span class="m" style="font-size:12px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(cmd)}</span>
-      <span class="m" style="font-size:11px;color:${ST.copied === i ? 'var(--up)' : 'var(--muted)'};flex:none">${ST.copied === i ? 'COPIED' : 'COPY'}</span>
-    </button>`).join('');
-}
-
-function renderAgentNotes() {
-  const has = DATA.reflections && DATA.reflections.length;
-  $('agentnotes').style.display = has ? '' : 'none';
-  if (has) $('reflections').innerHTML = DATA.reflections.map(r => `<p style="margin:0">## ${esc(r)}</p>`).join('');
-}
-
-// ---- overview sections: health, four forward records, today, memory, experiments ----
-// Every field the payload contract marks nullable is guarded here -- a missing
-// section must render empty, never throw (one throw would blank every panel
-// registered after it in the render list below).
-
-function renderHealth() {
-  const items = DATA.health || [];
-  const el = $('healthbanner');
-  if (!items.length) { el.innerHTML = ''; return; }
-  const lvl = { ok: 'var(--up)', warn: 'var(--warn)', bad: 'var(--down)' };
-  const c = lvl[DATA.healthLevel] || 'var(--line)';
-  const flagged = items.filter(h => h.level !== 'ok');
-  const bad = flagged.slice(0, ST.healthAll ? flagged.length : 6);
-  const more = flagged.length - bad.length;
-  el.innerHTML = `<div class="note" style="border:1px solid ${c};background:var(--panel)">
-    <div class="hdr" style="align-items:center;gap:10px;flex-wrap:wrap">
-      <span class="tag" style="background:${c}22;color:${c}">${esc((DATA.healthLevel || 'ok').toUpperCase())}</span>
-      <span class="mu" style="font-size:12px">${flagged.length
-        ? bad.map(h => `<b style="color:${lvl[h.level] || 'var(--fg)'}">${esc(h.title)}</b>${h.detail ? ` — ${esc(h.detail)}` : ''}`).join('<br>')
-          + (more > 0 ? `<br><span class="mu">+${more} more</span> ` : '')
-          + (flagged.length > 6 ? `<button class="btn" data-healthall style="padding:3px 10px;font-size:11px">${ST.healthAll ? 'show fewer' : `show all ${flagged.length}`}</button>` : '')
-        : 'all checks passing'}</span>
-    </div></div>`;
-}
-
-const spark = eq => {
-  if (!eq || eq.length < 2) return '<span class="mu">—</span>';
-  const w = 96, h = 24;
-  const lo = Math.min(...eq), hi = Math.max(...eq), sp = (hi - lo) || 1;
-  const pts = eq.map((v, i) => `${(i / (eq.length - 1) * w).toFixed(1)},${(h - 2 - (v - lo) / sp * (h - 4)).toFixed(1)}`).join(' ');
-  const c = eq[eq.length - 1] >= eq[0] ? 'var(--up)' : 'var(--down)';
-  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="display:block"><polyline points="${pts}" fill="none" stroke="${c}" stroke-width="1.5"/></svg>`;
-};
-
-const REC_COLORS = ['var(--up)', 'var(--accent)', 'var(--warn)', 'var(--purple)', 'var(--down)', 'var(--muted)'];
-const recColor = id => { const i = (DATA.records || []).findIndex(r => r.id === id); return REC_COLORS[i % REC_COLORS.length]; };
-
-// A standalone equity sparkline for the expanded record row: polyline +
-// min/max/last labels. Deliberately simpler than the main chart -- this is a
-// glanceable detail, not an analysis tool.
-function recDetailChart(r) {
-  const eq = r.curve && r.curve.equity, ds = r.curve && r.curve.dates;
-  if (!eq || eq.length < 2) return '<span class="mu">no equity curve recorded</span>';
-  const W = 900, H = 140, pad = 8;
-  const lo = Math.min(...eq), hi = Math.max(...eq), sp = (hi - lo) || 1;
-  const px = i => pad + (W - 2 * pad) * (i / (eq.length - 1));
-  const py = v => pad + (H - 2 * pad) * (1 - (v - lo) / sp);
-  const pts = eq.map((v, i) => `${px(i).toFixed(1)},${py(v).toFixed(1)}`).join(' ');
-  const c = eq[eq.length - 1] >= eq[0] ? 'var(--up)' : 'var(--down)';
-  const iLo = eq.indexOf(lo), iHi = eq.indexOf(hi);
-  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
-    <line x1="${pad}" y1="${py(1)}" x2="${W - pad}" y2="${py(1)}" stroke="${C.accent}" stroke-dasharray="3 4" opacity="0.4"/>
-    <polyline points="${pts}" fill="none" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"/>
-    <circle cx="${px(iLo)}" cy="${py(lo)}" r="3" fill="var(--down)"/>
-    <circle cx="${px(iHi)}" cy="${py(hi)}" r="3" fill="var(--up)"/>
-    <text x="${pad}" y="${H - 1}" fill="${C.muted}" font-size="10" font-family="'IBM Plex Mono',monospace">${esc(ds[0] || '')}</text>
-    <text x="${W - pad}" y="${H - 1}" text-anchor="end" fill="${C.muted}" font-size="10" font-family="'IBM Plex Mono',monospace">${esc(ds[ds.length - 1] || '')}</text>
-    <text x="${W - pad}" y="${py(hi) - 5}" text-anchor="end" fill="${C.muted}" font-size="10" font-family="'IBM Plex Mono',monospace">${hi.toFixed(3)}×</text>
-    <text x="${W - pad}" y="${py(lo) + 12}" text-anchor="end" fill="${C.muted}" font-size="10" font-family="'IBM Plex Mono',monospace">${lo.toFixed(3)}×</text>
-  </svg>`;
-}
-
-// Overlay mode: every record's equity curve on one axis, x = trading-day
-// index (records have different calendar windows, so this is NOT a date
-// alignment -- the caption says so). Legend dots toggle a record off.
-function renderRecOverlay(recs) {
-  const vis = recs.filter(r => !r.missing && !ST.recHidden.has(r.id)
-    && r.curve && r.curve.equity && r.curve.equity.length > 1);
-  const legend = recs.filter(r => !r.missing).map(r =>
-    `<span class="legend-dot ${ST.recHidden.has(r.id) ? '' : 'on'}" data-rechide="${esc(r.id)}" title="toggle ${esc(r.label)}"
-       style="display:inline-flex;align-items:center;gap:6px;margin-right:14px;font-size:11.5px;cursor:pointer">
-       <span class="dot" style="color:${recColor(r.id)}"></span>${esc(r.label)}</span>`).join('');
-  if (!vis.length) {
-    $('recoverlay').innerHTML = `<div class="note mu">no record curves to overlay</div><div style="margin-top:10px">${legend}</div>`;
-    return;
-  }
-  const W = 960, H = 320, padL = 54, padR = 18, padT = 16, padB = 30;
-  const plotW = W - padL - padR, plotH = H - padT - padB;
-  let lo = Infinity, hi = -Infinity, maxN = 1;
-  for (const r of vis) {
-    maxN = Math.max(maxN, r.curve.equity.length);
-    for (const v of r.curve.equity) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-  }
-  const m = (hi - lo) * 0.12 || 0.01; lo -= m; hi += m;
-  const span = hi - lo || 1;
-  const px = i => padL + plotW * (i / (maxN - 1));
-  const py = v => padT + plotH * (1 - (v - lo) / span);
-  let axes = '';
-  for (let k = 0; k < 4; k++) {
-    const v = lo + span * k / 3, y = py(v);
-    axes += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${C.grid}" opacity="0.55"/>`
-      + `<text x="${padL - 9}" y="${y + 3.5}" text-anchor="end" fill="${C.muted}" font-size="11" font-family="'IBM Plex Mono',monospace">${v.toFixed(2)}×</text>`;
-  }
-  axes += `<text x="${padL}" y="${H - 9}" fill="${C.muted}" font-size="11" font-family="'IBM Plex Mono',monospace">day 0</text>`
-    + `<text x="${W - padR}" y="${H - 9}" text-anchor="end" fill="${C.muted}" font-size="11" font-family="'IBM Plex Mono',monospace">day ${maxN - 1}</text>`;
-  const lines = vis.map(r => {
-    const eq = r.curve.equity, n = eq.length;
-    const pts = eq.map((v, i) => `${px(i * (maxN - 1) / (n - 1)).toFixed(1)},${py(v).toFixed(1)}`).join(' ');
-    return `<polyline points="${pts}" fill="none" stroke="${recColor(r.id)}" stroke-width="1.8" stroke-linejoin="round" opacity="0.9"/>`;
-  }).join('');
-  $('recoverlay').innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${axes}${lines}</svg>
-    <div class="mu" style="font-size:11px;margin:8px 0 12px">x-axis is each record's own trading-day index, not calendar date -- records started on different days. Click a legend dot to hide a record.</div>
-    <div>${legend}</div>`;
-}
-
-function renderRecords() {
-  const recs = DATA.records || [];
-  $('asof').textContent = DATA.asOf ? `data through ${DATA.asOf}` : '';
-  $('recmode').textContent = ST.recMode === 'overlay' ? 'back to table' : 'compare curves';
-  $('rectable').style.display = ST.recMode === 'overlay' ? 'none' : '';
-  $('recoverlay').style.display = ST.recMode === 'overlay' ? '' : 'none';
-  if (ST.recMode === 'overlay') { renderRecOverlay(recs); return; }
-  $('records').innerHTML = recs.map(r => {
-    if (r.missing) {
-      return `<tr><td class="l"><b>${esc(r.label)}</b><div class="mu" style="font-size:10.5px">${esc(r.note)}</div></td>
-        <td class="l mu" style="font-size:11px">${esc(r.basis)}</td>
-        <td colspan="9" class="l mu">no record yet</td></tr>`;
-    }
-    const sharpe = r.sharpe == null
-      ? `<span class="mu" title="needs ${r.sharpeNeeds} return-days, have ${r.days}">n/a</span>` : r.sharpe.toFixed(2);
-    const dec = r.decisions == null ? '—'
-      : `${r.decisions.ok} ok · ${r.decisions.failed ? `<b style="color:var(--down)">${r.decisions.failed} failed</b>` : '0 failed'}`;
-    const behind = r.behind == null ? '—'
-      : r.behind === 0 ? '<span style="color:var(--up)">current</span>'
-      : `<span style="color:var(--warn)">${r.behind} behind</span>`;
-    const open = ST.expandedRec === r.id;
-    return `<tr class="row" data-recrec="${esc(r.id)}" style="cursor:pointer">
-      <td class="l"><b>${esc(r.label)}</b>${r.kind === 'agent' ? ' <span class="tag" style="background:rgba(0,212,255,.12);color:var(--accent);font-size:9.5px">AGENT</span>' : ''}
-        <div class="mu" style="font-size:10.5px">${esc(r.note)}</div></td>
-      <td class="l mu" style="font-size:11px">${esc(r.basis)}</td>
-      <td>${r.days}</td>
-      <td class="l mu" style="font-size:11px">${esc(r.start)} → ${esc(r.end)}</td>
-      <td>${spark(r.curve && r.curve.equity)}</td>
-      <td style="color:${ud(r.totalReturn)};font-weight:600">${r.totalReturn == null ? '—' : pct(r.totalReturn, 1)}</td>
-      <td>${sharpe}</td>
-      <td style="color:var(--down)">${r.maxDrawdown == null ? '—' : pctAbs(r.maxDrawdown, 1)}</td>
-      <td>${r.spyReturn == null ? '—' : `<span style="color:${ud(r.spyReturn)}">${pct(r.spyReturn, 1)}</span>`}</td>
-      <td>${behind}</td>
-      <td class="mu" style="font-size:11px">${dec}</td></tr>
-    ${open ? `<tr class="recdetail"><td colspan="11" style="padding:14px 18px">
-      <div class="m mu" style="font-size:11px;margin-bottom:8px">${esc(r.id)} · equity since ${esc(r.start)} · last day ${r.lastNet == null ? '—' : pct(r.lastNet, 2)}</div>
-      ${recDetailChart(r)}
-      <div class="mu" style="font-size:11px;margin-top:8px">click the row again to collapse</div>
-    </td></tr>` : ''}`;
-  }).join('') || '<tr><td colspan="11" class="l mu">no records</td></tr>';
-}
-
-const todaySub = (title, inner) => `<div>
-  <div style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-bottom:6px">${esc(title)}</div>
-  ${inner}</div>`;
-
-function renderToday() {
-  const t = DATA.today || {};
-  $('todaysub').textContent = t.date ? `as of ${t.date}` : '';
-  const blocks = [];
-
-  const agents = t.agents || [];
-  blocks.push(todaySub('agents today', agents.length ? agents.map(a => `
-    <div style="margin-bottom:10px">
-      <div class="m" style="font-size:12px"><b>${esc(a.id)}</b> · ${esc(a.date)} ·
-        <span style="color:var(--up)">${a.long}L</span> <span style="color:var(--down)">${a.short}S</span> ${a.flat} flat
-        ${a.failed ? ` · <b style="color:var(--down)">${a.failed} failed</b>` : ''}</div>
-      ${(a.changes || []).slice(0, 8).map(c =>
-        `<div class="m mu" style="font-size:11px">${esc(c.symbol)} ${c.from} → ${c.to}${c.reason ? ' · ' + esc(c.reason) : ''}</div>`).join('')
-        || '<div class="mu" style="font-size:11px">no position changes</div>'}
-    </div>`).join('') : '<span class="mu">no agent positions yet</span>'));
-
-  const r = t.rule;
-  blocks.push(todaySub('rule · mean_reversion_real', r ? `
-    <div class="m" style="font-size:12px">${esc(r.date)}</div>
-    ${['held', 'entered', 'exited'].map(k =>
-      `<div class="mu" style="font-size:11px;margin-top:4px"><b style="color:var(--fg)">${k}</b>: ${(r[k] || []).join(', ') || '—'}</div>`).join('')}`
-    : '<span class="mu">no rule positions</span>'));
-
-  const p = t.paper;
-  blocks.push(todaySub('paper account', p ? `
-    <div class="m" style="font-size:12px">${p.orders} orders · ${p.accepted} accepted · ${p.rejected} rejected${p.halted ? ' · <b style="color:var(--down)">HALTED</b>' : ''}</div>
-    ${p.haltReason ? `<div style="font-size:11.5px;color:var(--down);margin-top:3px">${esc(p.haltReason)}</div>` : ''}
-    ${p.rejectReasons && Object.keys(p.rejectReasons).length ? `<div class="mu" style="font-size:11px;margin-top:3px">${Object.entries(p.rejectReasons).map(([k, v]) => `${esc(k)} ×${v}`).join(' · ')}</div>` : ''}
-    ${p.account ? `<div class="mu" style="font-size:11px;margin-top:5px">cash ${p.account.cashUsd == null ? '—' : money(p.account.cashUsd, 0)} · today ${p.account.realizedPnlTodayUsd == null ? '—' : signed(p.account.realizedPnlTodayUsd, 0)} · ${p.account.positions.length} positions</div>` : ''}`
-    : '<span class="mu">no paper tick recorded</span>'));
-
-  $('today').innerHTML = blocks.join('');
-}
-
-function renderMemory() {
-  const m = DATA.memory || {};
-  $('memlegacy').innerHTML = m.legacy
-    ? '<span class="tag" style="background:rgba(255,176,0,.14);color:var(--warn)">LEGACY LOG</span>' : '';
-  $('memory').innerHTML = `
-    <div class="mu" style="font-size:11px">${m.date ? 'updated ' + esc(m.date) : 'no memory file'}${m.archiveEntries ? ` · ${m.archiveEntries} archived reflections` : ''}</div>
-    <div class="col" style="gap:8px;margin-top:10px">${(m.bullets || []).map(b =>
-      `<div style="padding-left:10px;border-left:2px solid var(--line2)">${esc(b)}</div>`).join('') || '<span class="mu">empty</span>'}</div>`;
-}
-
-function renderExperiments() {
-  const rows = DATA.experiments || [];
-  $('experiments').innerHTML = rows.length ? rows.map(e => `<tr>
-    <td class="l mu" style="font-size:11px">${esc(e.created)}</td>
-    <td class="l">${esc(e.experiment)}</td><td class="l mu">${esc(e.variant)}</td>
-    <td>${e.sharpe == null ? '—' : e.sharpe.toFixed(2)}</td>
-    <td class="mu" style="font-size:11px">${e.ciLo == null ? '—' : `${e.ciLo.toFixed(2)} → ${e.ciHi.toFixed(2)}`}</td>
-    <td style="color:${ud(e.annReturn)}">${e.annReturn == null ? '—' : pct(e.annReturn, 1)}</td>
-    <td style="color:var(--down)">${e.maxDrawdown == null ? '—' : pctAbs(e.maxDrawdown, 1)}</td>
-    <td class="l mu" style="font-size:11px">${esc(e.start)} → ${esc(e.end)}</td>
-    <td class="l mu" style="font-size:11px;max-width:300px">${esc(e.note)}</td></tr>`).join('')
-    : '<tr><td colspan="9" class="l mu">no experiments recorded</td></tr>';
-}
-
-document.addEventListener('click', e => {
-  const t = e.target.closest('[data-copy],[data-recmode],[data-rechide],[data-recrec],[data-healthall]');
-  if (!t) return;
-  const d = t.dataset;
-  if (d.recmode != null) { ST.recMode = ST.recMode === 'overlay' ? 'table' : 'overlay'; renderRecords(); }
-  else if (d.rechide != null) { ST.recHidden.has(d.rechide) ? ST.recHidden.delete(d.rechide) : ST.recHidden.add(d.rechide); renderRecords(); }
-  else if (d.recrec != null) { ST.expandedRec = ST.expandedRec === d.recrec ? null : d.recrec; renderRecords(); }
-  else if (d.healthall != null) { ST.healthAll = !ST.healthAll; renderHealth(); }
-  else if (d.copy != null) {
-    const i = Number(d.copy);
-    if (navigator.clipboard) navigator.clipboard.writeText(DATA.runbook[i][1]).catch(() => {});
-    ST.copied = i; renderRunbook();
-    setTimeout(() => { ST.copied = -1; renderRunbook(); }, 1400);
-  }
-});
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && ST.expandedRec) { ST.expandedRec = null; renderRecords(); }
-});
-
-[renderHealth, renderHeaderPills, renderVerdict, renderRecords, renderToday, renderMemory,
- renderGuardrails, renderExperiments, renderRunbook, renderAgentNotes].forEach(f => f());
-</script>
-</body>
-</html>
+body{background:var(--bg);color:var(--fg);font:14px/1.55 Inter,system-ui,sans-serif;
+-webkit-font-smoothing:antialiased}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
+.num{font-variant-numeric:tabular-nums}
+.wrap{max-width:1440px;margin:0 auto;padding:0 40px 80px}
+header.top{display:flex;align-items:center;gap:28px;padding:22px 40px;
+border-bottom:1px solid var(--line);max-width:1440px;margin:0 auto}
+.brand{font-weight:650;letter-spacing:.16em;font-size:13px;text-transform:uppercase}
+.brand span{color:var(--mut2);font-weight:400;letter-spacing:.1em}
+nav.tabs{display:flex;gap:4px;margin-left:auto}
+.tabbtn{background:none;border:1px solid transparent;color:var(--mut);
+font:600 11px/1 Inter,system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;
+padding:8px 14px;border-radius:4px;cursor:pointer}
+.tabbtn:hover{color:var(--fg)}
+.tabbtn.on{color:var(--acc);border-color:var(--line2)}
+.badge{font:600 10px/1 Inter,system-ui,sans-serif;letter-spacing:.14em;
+text-transform:uppercase;padding:6px 10px;border:1px solid var(--line2);
+border-radius:4px;color:var(--sec)}
+.badge.priv{color:var(--warn);border-color:var(--warn)}
+.stale{max-width:1440px;margin:18px auto 0;padding:0 40px}
+.stale .box{border:1px solid var(--line);border-left:2px solid var(--good);
+border-radius:6px;padding:10px 16px;font-size:12.5px;color:var(--sec)}
+.stale .box.bad{border-left-color:var(--bad);color:var(--fg)}
+.stale b{color:var(--fg);font-weight:600}
+section.panel{background:var(--panel);border:1px solid var(--line);
+border-radius:6px;padding:22px 24px;margin-top:22px}
+.seclabel{font-size:11px;letter-spacing:.15em;text-transform:uppercase;
+color:var(--mut2);font-weight:600;margin:0 0 4px}
+.panel .sub{color:var(--mut);font-size:12.5px;margin:0 0 18px}
+.cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:22px}
+@media(max-width:1000px){.cols{grid-template-columns:1fr}}
+.rec{border-top:1px solid var(--line);padding:18px 0}
+.rec:first-of-type{border-top:none;padding-top:6px}
+.rec .top{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap}
+.rec .name{font-weight:600;font-size:15px}
+.rec .name small{display:block;color:var(--mut);font-weight:400;font-size:12px;margin-top:2px}
+.rec .stats{color:var(--mut);font-size:12px;margin-top:6px}
+.right{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;
+border-radius:4px;font-size:10.5px;font-weight:600;letter-spacing:.1em;
+text-transform:uppercase;border:1px solid var(--line2);color:var(--mut);white-space:nowrap}
+.chip.met{color:var(--good);border-color:rgba(166,208,150,.4)}
+.chip.short{color:var(--bad);border-color:rgba(240,138,120,.4)}
+.chip.unk{color:var(--mut2)}
+.chip.await{color:var(--acc);border-color:rgba(224,180,106,.45)}
+.chip.noscore{color:var(--warn);border-color:rgba(240,163,94,.45)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.crit{display:inline-flex;flex-direction:column;gap:2px;padding:6px 10px;
+border:1px solid var(--line2);border-radius:4px;background:var(--bg);
+font-size:11px;min-width:150px}
+.crit .k{color:var(--mut2);font-size:9.5px;letter-spacing:.12em;
+text-transform:uppercase;font-weight:600}
+.crit .v{color:var(--fg);font-variant-numeric:tabular-nums}
+.crit.met{border-color:rgba(166,208,150,.45)}
+.crit.short{border-color:rgba(240,138,120,.45)}
+.crit .verdict{font-size:9px;font-weight:700;letter-spacing:.14em}
+.crit.met .verdict{color:var(--good)}
+.crit.short .verdict{color:var(--bad)}
+.meter{position:relative;height:14px;margin-top:14px;
+background:var(--bg);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.meter .solid{position:absolute;left:0;top:0;bottom:0;background:var(--acc);opacity:.85}
+.meter .proj{position:absolute;top:0;bottom:0;
+background:repeating-linear-gradient(45deg,rgba(224,180,106,.35) 0 4px,transparent 4px 8px)}
+.meter .tick{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--fg)}
+.meterlbl{display:flex;justify-content:space-between;color:var(--mut2);
+font-size:10.5px;margin-top:5px;letter-spacing:.06em}
+.shared{width:100%;border-collapse:collapse;margin-top:8px;font-size:12.5px}
+.shared td,.shared th{padding:7px 10px;border-bottom:1px solid var(--line);
+text-align:left;color:var(--sec)}
+.shared th{color:var(--mut2);font-size:10px;letter-spacing:.13em;
+text-transform:uppercase;font-weight:600}
+.shared td.num,.shared th.num{text-align:right;font-variant-numeric:tabular-nums}
+.pipe{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+@media(max-width:1100px){.pipe{grid-template-columns:repeat(3,1fr)}}
+.stage{min-width:0}
+.stage .sl{font-size:10px;letter-spacing:.14em;text-transform:uppercase;
+color:var(--mut2);font-weight:600;margin-bottom:8px}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:6px;
+padding:10px 12px;margin-bottom:8px}
+.card .cid{font-weight:600;font-size:12.5px}
+.card .cmeta{color:var(--mut2);font-size:10.5px;margin-top:5px;line-height:1.5;
+word-break:break-all;overflow-wrap:anywhere}
+.card .cev{color:var(--dim);font-size:10px;margin-top:5px;font-family:ui-monospace,Menlo,monospace}
+.bignum{font-size:34px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1}
+.bignum small{display:block;font-size:11px;color:var(--mut2);font-weight:500;
+letter-spacing:.12em;text-transform:uppercase;margin-top:6px}
+.ledgerrow{display:flex;gap:34px;margin-top:10px;flex-wrap:wrap}
+.act{list-style:none;margin:0;padding:0}
+.act li{display:flex;gap:16px;padding:9px 0;border-bottom:1px solid var(--line);
+font-size:12.5px;color:var(--sec)}
+.act li:last-child{border-bottom:none}
+.act .d{color:var(--mut2);font-variant-numeric:tabular-nums;white-space:nowrap;min-width:86px}
+.foot{margin-top:26px;padding-top:16px;border-top:1px solid var(--line);
+color:var(--dim);font-size:11.5px;line-height:1.7}
+.foot b{color:var(--mut2);font-weight:600}
+.empty{color:var(--dim);font-size:12.5px;padding:14px 0}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media(max-width:1100px){.grid3{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:760px){.grid3{grid-template-columns:1fr}}
+.tcard{background:var(--bg);border:1px solid var(--line);border-radius:6px;
+padding:14px 16px}
+.tcard .ttop{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.tcard .sym{font-size:17px;font-weight:650;letter-spacing:.02em}
+.tcard .rid{color:var(--mut2);font-size:10.5px;letter-spacing:.1em;
+text-transform:uppercase;margin-left:auto}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:12px}
+.kv .k{color:var(--mut2);font-size:10.5px;letter-spacing:.08em;
+text-transform:uppercase;padding-top:1px;white-space:nowrap}
+.kv .v{color:var(--fg);font-variant-numeric:tabular-nums;text-align:right}
+.reason{border-left:2px solid var(--line2);padding:6px 12px;margin:10px 0;
+color:var(--sec);font-size:12px;font-style:italic}
+.inputs{color:var(--dim);font-size:10.5px;margin-top:8px;font-family:ui-monospace,Menlo,monospace}
+.ev{color:var(--dim);font-size:9.5px;margin-top:8px;font-family:ui-monospace,Menlo,monospace;
+word-break:break-all;line-height:1.6}
+.mem{font-size:13px;color:var(--sec)}
+.mem li{margin:6px 0;line-height:1.55}
+.side-BUY,.side-COVER{color:var(--good);border-color:rgba(166,208,150,.5)}
+.side-SELL,.side-SHORT{color:var(--bad);border-color:rgba(240,138,120,.5)}
+.side-REVERSE{color:var(--warn);border-color:rgba(240,163,94,.5)}
+.side-ADJUST{color:var(--mut)}
+.occur{display:flex;align-items:center;gap:10px;padding:9px 0;
+border-bottom:1px solid var(--line);font-size:12.5px}
+.occur .t{color:var(--mut2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.probs{margin-top:18px;color:var(--warn);font-size:11px}
+.probs div{margin-top:3px}
 """
 
 
-def render_control_room(journal: Path) -> str:
-    data = _build_data(journal)
-    title = "Trading Control Room"
-    return (_TEMPLATE.replace("__TITLE__", escape(title))
-            .replace("__DATA_JSON__", json.dumps(data)))
+def _chip(text: str, kind: str = "") -> str:
+    cls = {"met": "met", "short": "short", "unk": "unk", "await": "await",
+           "noscore": "noscore"}.get(kind, "")
+    return f'<span class="chip {cls}">{_esc(text)}</span>'
 
 
-def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="make_dashboard")
-    p.add_argument("--journal-dir", default="journal")
-    p.add_argument("--out", help="output HTML path (default: journal/dashboard.html)")
-    p.add_argument("--open", action="store_true", help="open the dashboard in a browser")
-    args = p.parse_args(argv)
+def _crit_chip(c: dict) -> str:
+    ok = c["ok"]
+    verdict = "" if ok is None else ('<span class="verdict">MET</span>' if ok
+                                   else '<span class="verdict">SHORT</span>')
+    cls = "met" if ok else ("short" if ok is False else "")
+    return (f'<span class="crit {cls}"><span class="k">{_esc(c["label"])}</span>'
+            f'<span class="v">{_esc(c["value"])}</span>{verdict}</span>')
 
-    journal = Path(args.journal_dir)
-    out = Path(args.out) if args.out else journal / "dashboard.html"
-    out.write_text(render_control_room(journal), encoding="utf-8")
-    print(f"wrote {out}")
+
+def _meter(days: int, required: int | None, projected: int | None) -> str:
+    if not required:
+        return ""
+    scale = max(required, projected or 0, days, 1)
+    solid = min(days / scale * 100, 100)
+    proj = max(0.0, min(((projected or days) - days) / scale * 100, 100 - solid))
+    tick = required / scale * 100
+    return (f'<div class="meter"><div class="solid" style="width:{solid:.2f}%"></div>'
+            f'<div class="proj" style="left:{solid:.2f}%;width:{proj:.2f}%"></div>'
+            f'<div class="tick" style="left:{tick:.2f}%"></div></div>'
+            f'<div class="meterlbl"><span>{days} scored</span>'
+            f'<span>bar at {required}</span>'
+            f'<span>{projected if projected is not None else "—"} projected</span></div>')
+
+
+def _render_records(records: list) -> str:
+    out = []
+    for r in records:
+        st = r["stats"]
+        judge = r["judge"]
+        right = ""
+        if judge:
+            n = r["toJudgment"]
+            countdown = (f"{n} session{'s' if n != 1 else ''} to judgment"
+                         if n else "judgment due")
+            right = (f'<div class="right">{_chip("AWAITING JUDGMENT", "await")}'
+                     f'<span class="mono" style="color:var(--acc);font-size:12px">'
+                     f'{_esc(countdown)}</span></div>')
+        else:
+            right = f'<div class="right">{_chip("CONTINUITY ONLY", "unk")}</div>'
+        stats_line = (f'{st["days"]} scored days'
+                      + (f' · {_pct(st["totalReturn"])} cumulative'
+                         f' · {_pct(st["maxDrawdown"])} max drawdown'
+                         if st["totalReturn"] is not None else " · no scored days")
+                      + (f'<br><span style="color:var(--dim)">{st["start"]} → '
+                         f'{st["end"]}</span>' if st["end"] else ""))
+        crits = "".join(_crit_chip(c) for c in r["criteria"])
+        out.append(f'''<div class="rec">
+  <div class="top"><div class="name">{_esc(r["label"])}
+    <small>{_esc(r["basis"])} — {_esc(r["note"])}</small></div>{right}</div>
+  <div class="stats">{stats_line}</div>
+  {_meter(st["days"], r["required_days"], r["projectedDays"]) if r["required_days"] else ""}
+  <div class="chips">{crits}</div></div>''')
+    return "".join(out)
+
+
+_PAIR_LABEL = {"agent": "agent", "agent_ctx": "agent_ctx",
+               "mean_reversion_real": "mean_reversion_real",
+               "mean_reversion": "mean_reversion"}
+
+
+def _render_shared(shared: list) -> str:
+    rows = []
+    for s in shared:
+        rows.append(
+            f'<tr><td>{_esc(_PAIR_LABEL.get(s["a"], s["a"]))} vs '
+            f'{_esc(_PAIR_LABEL.get(s["b"], s["b"]))}</td>'
+            f'<td class="num">{s["days"]}d</td>'
+            f'<td class="num">{_esc(_pct(s["aRet"]))}</td>'
+            f'<td class="num">{_esc(_pct(s["bRet"]))}</td></tr>')
+    if not rows:
+        return ""
+    return (f'<div style="margin-top:20px"><div class="seclabel">Head-to-head, '
+            f'shared days only</div><table class="shared"><tr><th>pair</th>'
+            f'<th class="num">days</th><th class="num">first record</th>'
+            f'<th class="num">second record</th></tr>{"".join(rows)}</table></div>')
+
+
+def _render_pipeline(entries: list) -> str:
+    if not entries:
+        return ('<div class="empty">No bars.yaml entries (or bars.yaml missing). '
+                'The pipeline is hand-edited at the repo root; the dashboard only reads it.</div>')
+    by_stage = {s: [] for s in STAGES}
+    for e in entries:
+        by_stage.setdefault(e["stage"], []).append(e)
+    cols = []
+    for s in STAGES:
+        cards = []
+        for e in by_stage.get(s, []):
+            meta = []
+            if e.get("judge_date"):
+                meta.append(f"judge {_esc(e['judge_date'])}")
+            if e.get("bar"):
+                meta.append(f"bar {_esc(e['bar'])}")
+            spec = e.get("spec")
+            spec_html = ""
+            if spec:
+                miss = "" if e.get("specExists", True) else " · not in this checkout"
+                spec_html = (f'<div class="cmeta mono" title="{_esc(spec)}">'
+                             f'spec {_esc(spec)}'
+                             f'<span style="color:var(--dim)">{miss}</span></div>')
+            ev = "".join(f'<div class="cev">{_esc(x)}</div>' for x in e["evidence"])
+            cards.append(f'<div class="card"><div class="cid">{_esc(e["id"])}</div>'
+                         f'{spec_html}'
+                         + (f'<div class="cmeta">{" · ".join(meta)}</div>' if meta else "")
+                         + ev + "</div>")
+        cols.append(f'<div class="stage"><div class="sl">{_esc(s)}</div>'
+                    + ("".join(cards) if cards else
+                       '<div class="empty" style="padding:8px 0">—</div>')
+                    + "</div>")
+    return ('<div class="pipe">' + "".join(cols) + "</div>"
+            '<div class="foot" style="border:none;margin-top:14px;padding-top:0">'
+            'stage from bars.yaml · advances only by a commit citing evidence</div>')
+
+
+def _render_ledger(ledger: dict) -> str:
+    return (f'<div class="ledgerrow">'
+            f'<div><div class="bignum">{ledger["runs"]}<small>experiment runs</small></div></div>'
+            f'<div><div class="bignum" style="color:var(--good)">{ledger["ciPositive"]}'
+            f'<small>CI lower bound &gt; 0</small></div></div></div>'
+            '<div class="sub" style="margin:14px 0 0">experiments/results.jsonl · append-only ledger</div>')
+
+
+def _render_activity(activity: list) -> str:
+    if not activity:
+        return '<div class="empty">No dated events yet.</div>'
+    items = "".join(f'<li><span class="d">{_esc(e["date"])}</span>'
+                    f'<span>{_esc(e["event"])}</span></li>' for e in activity)
+    return f'<ul class="act">{items}</ul>'
+
+
+def _side_chip(side: str) -> str:
+    return f'<span class="chip side-{_esc(side)}">{_esc(side)}</span>'
+
+
+def _fmt_px(x) -> str:
+    return "—" if x is None else f"{x:,.2f}"
+
+
+def _render_decision_tickets(tickets: list) -> str:
+    if not tickets:
+        return '<div class="empty">No position changes logged yet.</div>'
+    cards = []
+    for t in tickets:
+        kv = [("move", t["move"]), ("decided", t["date"]),
+              ("fill", f'{_fmt_px(t["fill"])} · {t["fillDate"] or "—"}'),
+              ("cost", f'{t["costBps"]:g} bp'),
+              ("mark", f'{_fmt_px(t["mark"])} · {t["markDate"] or "—"}'),
+              ("net", (f'{t["net"] * 100:+.2f}%'
+                       if t["net"] is not None else "—")),
+              ("held", f'{t["held"]} sessions' if t["held"] is not None else "—"),
+              ("status", f'{t["status"] or "—"}'
+               + (f' · {t["attempts"]} attempt{"s" if t["attempts"] != 1 else ""}'
+                  if t["attempts"] else "")),
+              ("model", t["model"] or "—")]
+        kv_html = "".join(f'<span class="k">{_esc(k)}</span><span class="v">'
+                          f'{_esc(v)}</span>' for k, v in kv)
+        reason = (f'<div class="reason">“{_esc(t["reason"])}”</div>'
+                  if t["reason"] else "")
+        inputs = (f'<div class="inputs">inputs: {_esc(t["inputs"])}</div>'
+                  if t["inputs"] else "")
+        ev = "".join(f'<div>{_esc(x)}</div>' for x in t["evidence"])
+        noscore = _chip("NOT SCORED YET", "noscore") if t["notScored"] else ""
+        cards.append(f'''<div class="tcard">
+  <div class="ttop">{_side_chip(t["side"])}<span class="sym">{_esc(t["sym"])}</span>
+    <span class="rid">{_esc(t["rid"])}</span></div>
+  <div class="kv">{kv_html}</div>{reason}{inputs}
+  <div class="ev">{ev}</div>{noscore and '<div style="margin-top:8px">' + noscore + '</div>'}
+</div>''')
+    return '<div class="grid3">' + "".join(cards) + "</div>"
+
+
+def _render_order_tickets(orders: list) -> str:
+    if not orders:
+        return '<div class="empty">No paper orders journaled yet.</div>'
+    rows = []
+    for o in orders:
+        amt = f'${o["amount"]:,.0f}' if isinstance(o["amount"], (int, float)) else "—"
+        reason = f' <span style="color:var(--bad)">· {_esc(o["reason"])}</span>' \
+            if o["status"] == "REJECTED" and o["reason"] else ""
+        rows.append(f'''<div class="occur">
+  <span class="t">{_esc(o["ts"][:16].replace("T", " "))}</span>
+  <span class="chip" style="color:{"var(--good)" if o["status"]=="FILLED" else "var(--bad)"};
+    border-color:currentColor">{_esc(o["status"])}</span>
+  <span style="font-weight:600">{_esc(o["sym"] or "—")}</span>
+  <span style="color:var(--mut)">{_esc(str(o["side"] or "").upper())}</span>
+  <span class="mono" style="margin-left:auto">{amt}</span>{reason}</div>''')
+    return "".join(rows)
+
+
+def _render_memory(memory: dict) -> str:
+    if not memory["bullets"]:
+        return '<div class="empty">No lessons recorded yet.</div>'
+    lis = "".join(f"<li>{_esc(b)}</li>" for b in memory["bullets"])
+    tag = ('<span class="chip unk" style="margin-left:10px">legacy log</span>'
+           if memory["legacy"] else "")
+    return (f'<div class="mem"><div style="color:var(--mut2);font-size:11px;'
+            f'margin-bottom:8px">{_esc(memory["date"] or "undated")}{tag}</div>'
+            f'<ul style="margin:0;padding-left:18px">{lis}</ul></div>')
+
+
+def _stale_banner(d: dict) -> str:
+    if not d["lastScored"] and not d["dataThrough"]:
+        return ('<div class="stale"><div class="box">'
+                'No scored days and no price data found — everything below is empty state.</div></div>')
+    cls = "box bad" if d["stale"] else "box"
+    behind = (f'{d["sessionsBehind"]} weekday session{"s" if d["sessionsBehind"] != 1 else ""} behind today'
+              if d["sessionsBehind"] is not None else "freshness unknown")
+    return (f'<div class="stale"><div class="{cls}">'
+            f'Last scored session <b>{_esc(d["lastScored"] or "—")}</b> · '
+            f'price data through <b>{_esc(d["dataThrough"] or "—")}</b> · '
+            f'{_esc(behind)}. '
+            f'<a href="{_esc(d["actionsUrl"])}" style="color:var(--acc)">run &amp; cancel history on GitHub Actions</a>'
+            f'</div></div>')
+
+
+def render(d: dict, private: dict | None) -> str:
+    badge = ('<span class="badge priv">PRIVATE · LOCAL BUILD</span>'
+             if private else '<span class="badge">PUBLIC · PAPER ONLY</span>')
+    tabs = ['<button class="tabbtn on" data-tab="overview">Overview</button>']
+    if private:
+        tabs.append('<button class="tabbtn" data-tab="tickets">Tickets</button>')
+    overview = f'''
+<section class="panel"><div class="seclabel">Judged records</div>
+  <p class="sub">The bar was written down on 2026-09-03, before this data existed.
+  MET/SHORT below is provisional — judgment happens on the judge date.</p>
+  {_render_records(d["records"])}
+  {_render_shared(d.get("shared", []))}</section>
+<div class="cols">
+  <section class="panel"><div class="seclabel">Hypothesis pipeline</div>
+    <p class="sub">Every strategy idea, its stage, and the evidence that moved it.</p>
+    {_render_pipeline(d["pipeline"])}</section>
+  <section class="panel"><div class="seclabel">Ledger</div>
+    <p class="sub">Research runs recorded in the append-only experiments ledger.</p>
+    {_render_ledger(d["ledger"])}</section>
+</div>
+<section class="panel"><div class="seclabel">Activity</div>
+  <p class="sub">Dated events derivable from the public aggregates.</p>
+  {_render_activity(d["activity"])}</section>
+<div class="foot">
+  <b>Excluded-day rate</b> (agent records): candidate days are sessions between
+  the first non-legacy decision day and the last potentially scorable session
+  (the latest bar date in the price cache) where at least one symbol has a
+  non-legacy decision row. A candidate day is excluded when any symbol's
+  decision that day is not status ok — or, mirroring rhagent.forward, the next
+  session on that symbol's own bar index after a failed or undecided date is
+  also held out, so both days of a failed pair count as excluded.<br>
+  Numbers reproduced from journal/forward returns and rhagent.evaluate_robust ·
+  paper trading only · not investment advice.
+  {'Private build: includes agent memory, decision reasons and paper orders.' if private else ''}
+</div>'''
+    tickets_page = ""
+    if private:
+        tickets_page = f'''
+<section class="panel"><div class="seclabel">Decision tickets</div>
+  <p class="sub">Every position change on an ok decision row, newest first
+  (last {_TICKET_LIMIT}). Fill is the next session's open at the record's cost;
+  mark is the latest cached close.</p>
+  {_render_decision_tickets(private["tickets"])}</section>
+<section class="panel"><div class="seclabel">Order tickets</div>
+  <p class="sub">The paper account's order journal, newest first.</p>
+  {_render_order_tickets(private["orders"])}</section>
+<section class="panel"><div class="seclabel">Agent memory · lessons</div>
+  <p class="sub">The self-written lessons block the agent reads before deciding.</p>
+  {_render_memory(private["memory"])}</section>'''
+    probs = ""
+    if d["problems"]:
+        probs = ('<div class="probs">' + "".join(
+            f"<div>could not build {escape(p)}</div>" for p in d["problems"]) + "</div>")
+    pages = (f'<div class="page" id="page-overview">{overview}{probs}</div>'
+             + (f'<div class="page" id="page-tickets" hidden>{tickets_page}</div>'
+                if private else ""))
+    return f'''<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rhagent · forward paper record</title>
+<style>{_CSS}</style></head>
+<body>
+<header class="top">
+  <div class="brand">rhagent<span> / forward paper record</span></div>
+  <nav class="tabs">{"".join(tabs)}</nav>
+  {badge}
+</header>
+{_stale_banner(d)}
+<main class="wrap">{pages}</main>
+<script>
+document.querySelectorAll('.tabbtn').forEach(b => b.addEventListener('click', () => {{
+  document.querySelectorAll('.tabbtn').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.page').forEach(p =>
+    p.hidden = p.id !== 'page-' + b.dataset.tab);
+}}));
+</script>
+</body></html>'''
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--journal-dir", default="journal",
+                    help="forward-record and paper journal directory (default: journal)")
+    ap.add_argument("--data-dir", default="data",
+                    help="price cache directory (default: data)")
+    ap.add_argument("--out", default="site/index.html",
+                    help="output HTML path (default: site/index.html)")
+    ap.add_argument("--bars-yaml", default=str(REPO / "bars.yaml"),
+                    help="hypothesis pipeline file (default: <repo>/bars.yaml)")
+    ap.add_argument("--experiments", default=str(REPO / "experiments" / "results.jsonl"),
+                    help="experiments ledger (default: <repo>/experiments/results.jsonl)")
+    ap.add_argument("--private", action="store_true",
+                    help="add the Tickets tab: decision/order tickets and agent "
+                         "memory. LOCAL ONLY -- never wire into CI.")
+    ap.add_argument("--open", action="store_true", help="open the page in a browser")
+    args = ap.parse_args(argv)
+
+    journal, data_dir = Path(args.journal_dir), Path(args.data_dir)
+    today = date.today()
+    data = _build(journal, data_dir, Path(args.bars_yaml),
+                  Path(args.experiments), today)
+    private = (_build_private(journal, data_dir, data["problems"])
+               if args.private else None)
+    html = render(data, private)
+
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html)
+    print(f"wrote {out} ({'private' if args.private else 'public'} build, "
+          f"{len(html) // 1024} KiB)")
     if args.open:
         webbrowser.open(out.resolve().as_uri())
     return 0
