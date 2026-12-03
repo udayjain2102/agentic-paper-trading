@@ -432,21 +432,32 @@ def _symbol_bars(data_dir: Path, sym: str, cache: dict) -> pd.DataFrame | None:
     return df
 
 
-def _fill_mark(bars: pd.DataFrame | None, decision: str):
-    """(fill_date, fill_open, mark_date, mark_close), each independently '—'.
+def _fill_mark(bars: pd.DataFrame | None, decision: str,
+               fill_mode: str = "next_open"):
+    """(fill_date, fill_px, mark_date, mark_px), each independently '—'.
 
-    Fill = the next session's open after the decision date (the record's
-    next_open basis) -- absent when no later bar exists. Mark = the latest
+    Fill follows the record's run.json fill_mode: 'close' fills at the
+    decision date's own close (fill date = the decision date); 'next_open'
+    (the default when run.json is missing or unreadable) fills at the next
+    session's open -- absent when no later bar exists. Mark = the latest
     cached close, derived independently so a decision on the newest cached
     date still shows that day's close.
     """
     fill_date = fill_px = mark_date = mark_px = None
     if bars is not None and len(bars) and "date" in bars:
-        after = bars[bars["date"] > pd.Timestamp(decision)]
-        if len(after):
-            row = after.iloc[0]
-            fill_date = str(row["date"].date())
-            fill_px = _finite(row["open"]) if "open" in bars else None
+        d = pd.Timestamp(decision)
+        if fill_mode == "close":
+            same = bars[bars["date"] == d]
+            if len(same):
+                row = same.iloc[0]
+                fill_date = str(row["date"].date())
+                fill_px = _finite(row["close"]) if "close" in bars else None
+        else:
+            after = bars[bars["date"] > d]
+            if len(after):
+                row = after.iloc[0]
+                fill_date = str(row["date"].date())
+                fill_px = _finite(row["open"]) if "open" in bars else None
         last = bars.iloc[-1]
         mark_date = str(last["date"].date())
         mark_px = _finite(last["close"]) if "close" in bars else None
@@ -468,10 +479,11 @@ def _sessions_held(bars: pd.DataFrame | None, start: str | None,
 
 def _ticket(rid: str, sym: str, side: str, move: str, d: str,
             fill_date, fill_px, mark_date, mark_px, cost_bps: float,
-            net, held, dec: dict, last_scored) -> dict:
+            basis: str, net, held, dec: dict, last_scored) -> dict:
     return {"rid": rid, "sym": sym, "side": side, "date": d,
             "move": move, "fillDate": fill_date, "fill": fill_px,
             "markDate": mark_date, "mark": mark_px, "costBps": cost_bps,
+            "basis": basis,
             "net": net, "held": held,
             "reason": dec.get("reason"), "status": dec.get("status"),
             "attempts": dec.get("attempts") or None,
@@ -491,7 +503,10 @@ def _decision_tickets(journal: Path, data_dir: Path) -> list[dict]:
     A reversal emits two tickets: the closing leg (realized at the exit
     fill, both fees) and the opening leg (unrealized at the latest close,
     finalized retroactively if the position later closes -- an entry ticket
-    never keeps accruing after its exit). Newest first, capped.
+    never keeps accruing after its exit). Fills follow the record's
+    run.json fill_mode ('close' fills at the decision date's own close,
+    'next_open' at the next session's open; missing run.json -> next_open).
+    Newest first, capped.
     """
     forward_dir = journal / "forward"
     bars_cache: dict = {}
@@ -502,13 +517,19 @@ def _decision_tickets(journal: Path, data_dir: Path) -> list[dict]:
             continue
         last_scored = _record_stats(eval_dir)["end"]
         cost_bps = _COST_FALLBACK_BPS
+        fill_mode = "next_open"
         run_json = eval_dir / "run.json"
         if run_json.exists():
             try:
-                cost_bps = float(json.loads(run_json.read_text()).get(
-                    "cost_bps", _COST_FALLBACK_BPS))
+                run = json.loads(run_json.read_text())
+                cost_bps = float(run.get("cost_bps", _COST_FALLBACK_BPS))
+                # the record's fill basis: 'close' fills at the decision
+                # date's own close; anything else/absent is next_open.
+                if run.get("fill_mode") == "close":
+                    fill_mode = "close"
             except Exception:  # noqa: BLE001
                 pass
+        basis = "close" if fill_mode == "close" else "next open"
         cost = cost_bps / 1e4
         dec = _decision_index(eval_dir)
         for f in sorted(eval_dir.glob("pos_*.csv")):
@@ -529,7 +550,8 @@ def _decision_tickets(journal: Path, data_dir: Path) -> list[dict]:
                 status = row.status if isinstance(row.status, str) else "legacy"
                 if status == "ok" and to != frm:
                     bars = _symbol_bars(data_dir, sym, bars_cache)
-                    fill_date, fill_px, mark_date, mark_px = _fill_mark(bars, d)
+                    fill_date, fill_px, mark_date, mark_px = _fill_mark(
+                        bars, d, fill_mode)
                     dj = dec.get((d, sym), {})
                     closing = frm != 0 and (to == 0 or (to > 0) != (frm > 0))
                     opening = to != 0 and (frm == 0 or (to > 0) != (frm > 0))
@@ -552,7 +574,7 @@ def _decision_tickets(journal: Path, data_dir: Path) -> list[dict]:
                             "SELL" if frm > 0 else "COVER",
                             f"{_pos_label(frm)} → flat", d,
                             fill_date, fill_px, mark_date, mark_px,
-                            cost_bps, realized, held, dj, last_scored))
+                            cost_bps, basis, realized, held, dj, last_scored))
                     if opening:
                         unreal = held_new = None
                         if fill_px and mark_px:
@@ -565,7 +587,7 @@ def _decision_tickets(journal: Path, data_dir: Path) -> list[dict]:
                             "BUY" if to > 0 else "SHORT",
                             f"flat → {_pos_label(to)}", d,
                             fill_date, fill_px, mark_date, mark_px,
-                            cost_bps, unreal, held_new, dj, last_scored)
+                            cost_bps, basis, unreal, held_new, dj, last_scored)
                         tickets.append(t)
                         open_leg = {"dir": 1 if to > 0 else -1, "fill": fill_px,
                                     "fill_date": fill_date, "ticket": t}
@@ -989,7 +1011,7 @@ def _render_decision_tickets(tickets: list) -> str:
     for t in tickets:
         kv = [("move", t["move"]), ("decided", t["date"]),
               ("fill", f'{_fmt_px(t["fill"])} · {t["fillDate"] or "—"}'),
-              ("cost", f'{t["costBps"]:g} bp'),
+              ("cost", f'{t["costBps"]:g} bp · {t.get("basis") or "next open"}'),
               ("mark", f'{_fmt_px(t["mark"])} · {t["markDate"] or "—"}'),
               ("net", (f'{t["net"] * 100:+.2f}%'
                        if t["net"] is not None else "—")),
@@ -1099,8 +1121,9 @@ def render(d: dict, private: dict | None) -> str:
         tickets_page = f'''
 <section class="panel"><div class="seclabel">Decision tickets</div>
   <p class="sub">Every position change on an ok decision row, newest first
-  (last {_TICKET_LIMIT}). Fill is the next session's open at the record's cost;
-  mark is the latest cached close.</p>
+  (last {_TICKET_LIMIT}). Fill follows each record's run.json fill_mode
+  (next session's open, or the decision date's close); mark is the latest
+  cached close.</p>
   {_render_decision_tickets(private["tickets"])}</section>
 <section class="panel"><div class="seclabel">Order tickets</div>
   <p class="sub">The paper account's order journal, newest first.</p>

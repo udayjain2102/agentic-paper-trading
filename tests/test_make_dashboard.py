@@ -518,3 +518,75 @@ def test_order_tickets_status_and_reason(tmp_path):
     assert [o["status"] for o in orders] == ["REJECTED", "FILLED"]
     assert orders[0]["reason"] == "cap" and orders[1]["sym"] == "AAA"
     assert mod._order_tickets(tmp_path / "missing") == []
+
+
+# ---------------------------------------------------------------------------
+# fill_mode: run.json decides next-open vs decision-date close
+# ---------------------------------------------------------------------------
+
+def _close_mode_fixture(tmp_path: Path):
+    """journal/data with AAA bars and a run.json fill_mode=close record."""
+    journal, data = _bars_fixture(tmp_path)
+    fwd = journal / "forward" / "agent"
+    fwd.mkdir(parents=True, exist_ok=True)
+    (fwd / "run.json").write_text(json.dumps(
+        {"cost_bps": 1, "fill_mode": "close"}))
+    _write_returns(fwd, [(f"2026-01-0{n}", 0.0) for n in (5, 6, 7, 8)])
+    return journal, data, fwd
+
+
+def test_close_mode_entry_fills_at_decision_close(tmp_path):
+    """fill_mode=close: BUY decided 01-06 fills at that day's close (11.5),
+    not the next open (12.0)."""
+    mod = _mod()
+    journal, data, fwd = _close_mode_fixture(tmp_path)
+    _write_pos(fwd, "AAA", [
+        ("2026-01-05", 0.0, "ok"), ("2026-01-06", 1.0, "ok"),
+    ])
+    tickets = mod._decision_tickets(journal, data)
+    assert len(tickets) == 1
+    t = tickets[0]
+    assert t["side"] == "BUY" and t["basis"] == "close" and t["costBps"] == 1
+    assert t["fill"] == pytest.approx(11.5) and t["fillDate"] == "2026-01-06"
+    assert t["mark"] == pytest.approx(13.5)
+    assert t["net"] == pytest.approx(13.5 / 11.5 - 1 - 1 / 1e4)
+    assert t["held"] == 3                        # 01-06,07,08 still open
+
+
+def test_close_mode_exit_fills_at_exit_decision_close(tmp_path):
+    """fill_mode=close: the exit decided 01-07 fills at 01-07's close (12.5);
+    both legs realize (12.5/11.5 - 1) - 2bp over the 01-06 session."""
+    mod = _mod()
+    journal, data, fwd = _close_mode_fixture(tmp_path)
+    _write_pos(fwd, "AAA", [
+        ("2026-01-05", 0.0, "ok"), ("2026-01-06", 1.0, "ok"),
+        ("2026-01-07", 0.0, "ok"),
+    ])
+    tickets = mod._decision_tickets(journal, data)
+    assert [t["side"] for t in tickets] == ["SELL", "BUY"]
+    sell, buy = tickets
+    realized = (12.5 / 11.5 - 1) - 2 / 1e4
+    for t in (sell, buy):
+        assert t["net"] == pytest.approx(realized)
+        assert t["held"] == 1
+        assert t["basis"] == "close"
+    assert sell["fill"] == pytest.approx(12.5)
+    assert sell["fillDate"] == "2026-01-07"       # exit decision's own close
+    assert buy["fill"] == pytest.approx(11.5)
+    assert buy["fillDate"] == "2026-01-06"
+
+
+def test_missing_run_json_defaults_to_next_open(tmp_path):
+    """No run.json -> next_open fill at the next session's open, 7 bp cost."""
+    mod = _mod()
+    journal, data = _bars_fixture(tmp_path)
+    fwd = journal / "forward" / "agent"
+    _write_returns(fwd, [(f"2026-01-0{n}", 0.0) for n in (5, 6, 7, 8)])
+    _write_pos(fwd, "AAA", [
+        ("2026-01-05", 0.0, "ok"), ("2026-01-06", 1.0, "ok"),
+    ])
+    tickets = mod._decision_tickets(journal, data)
+    t = tickets[0]
+    assert t["side"] == "BUY" and t["basis"] == "next open"
+    assert t["costBps"] == pytest.approx(7.0)
+    assert t["fill"] == pytest.approx(12.0) and t["fillDate"] == "2026-01-07"
