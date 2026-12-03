@@ -115,6 +115,11 @@ def replay(data_dir: str | Path, out_dir: str | Path, *, ticks: int = 20,
         cfg, strategy=dataclasses.replace(cfg.strategy, universe=syms))
     frozen = _read_frozen(data_dir, syms)
     days = sorted({r[:10] for _, rows in frozen.values() for r in rows})[-ticks:]
+    if not days:
+        raise SystemExit(f"no bars found in {data_dir}")
+    src, dst = data_dir.resolve(), out_dir.resolve()
+    if src == dst or dst in src.parents:
+        raise SystemExit(f"--out {out_dir} would delete the bar cache {data_dir}")
 
     if out_dir.exists():
         shutil.rmtree(out_dir)
