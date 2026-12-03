@@ -1,9 +1,8 @@
 """Forward paper-trading tick: one call per trading day, P&L that accumulates.
 
-The batch harness (papertrade.py) re-replays a whole window; the runner has no
-P&L. Neither gives a *forward* track record. This does: each weekday after close
-it computes the configured strategy's net return for the newly-realized day and
-appends it to a single growing record under journal/forward/<eval_id>/, in the
+The paper runner (paper_run.py) has no P&L, so it gives no *forward* track
+record. This does: each weekday after close it computes the configured
+strategy's net return for the newly-realized day and appends it to a single growing record under journal/forward/<eval_id>/, in the
 same format evaluate.py / the dashboard already read.
 
 Anchored at first run so the curve reflects the go-forward period, not backfilled
@@ -198,66 +197,6 @@ def _agent_positions(eval_dir: Path, bars: dict[str, pd.DataFrame],
     return out, excluded
 
 
-def _model_positions(eval_dir: Path, bars: dict[str, pd.DataFrame]
-                     ) -> tuple[dict[str, pd.Series], set]:
-    """Target-position series for the price-only model engine, plus exclusions.
-
-    Same pos_<SYM>.csv freeze-to-disk pattern as _agent_positions, but the
-    "decision" is deterministic: price_model.positions_on retrains on labels
-    resolved by each new bar's date and scores the cross-section in one pass,
-    so there is nothing to retry and no failure mode to exclude -- every
-    decided row is status "ok" and the exclusion set stays empty. Seeded
-    (legacy) bars behave exactly like the agent's: flat, never re-decided.
-    """
-    from . import price_model
-
-    syms = list(bars)
-    decided: dict[str, dict] = {}
-    stat: dict[str, dict] = {}
-    for s in syms:
-        cache = eval_dir / f"pos_{s}.csv"
-        if cache.exists():
-            prev = pd.read_csv(cache, parse_dates=["date"]).set_index("date")
-            decided[s] = dict(prev["pos"])
-            stat[s] = dict(prev["status"]) if "status" in prev else \
-                {ts: _LEGACY for ts in prev.index}
-        else:
-            decided[s] = {ts: 0.0 for ts in bars[s].index[:-1]}
-            stat[s] = {ts: _LEGACY for ts in bars[s].index[:-1]}
-
-    all_dates = sorted(set().union(*(b.index for b in bars.values())))
-    todo_dates = [ts for ts in all_dates
-                  if any(ts in bars[s].index and ts not in decided[s]
-                         for s in syms)]
-    new_rows = []
-    if todo_dates:
-        calls = price_model.positions_on(bars, todo_dates)
-        for ts in todo_dates:
-            for s in syms:
-                if ts not in bars[s].index or ts in decided[s]:
-                    continue
-                tgt, prob = calls.get(ts, {}).get(s, (0.0, None))
-                decided[s][ts] = tgt
-                stat[s][ts] = "ok"
-                new_rows.append({"date": str(ts.date()), "symbol": s,
-                                 "target": tgt,
-                                 "reason": f"model: p={prob:.3f}"
-                                 if prob is not None else "model: no features",
-                                 "status": "ok"})
-
-    out, excluded = {}, set()
-    for s in syms:
-        pos = pd.Series(decided[s]).reindex(bars[s].index).astype(float)
-        st = pd.Series(stat[s], dtype=object).reindex(bars[s].index) \
-            .fillna(_LEGACY)
-        pd.DataFrame({"pos": pos, "status": st}).rename_axis("date").to_csv(
-            eval_dir / f"pos_{s}.csv")
-        out[s] = pos
-        excluded |= set(st.index[st != "ok"])
-    _append_decisions(eval_dir, new_rows)
-    return out, excluded
-
-
 def _append_decisions(eval_dir: Path, rows: list[dict]) -> None:
     if not rows:
         return
@@ -274,25 +213,22 @@ def _append_decisions(eval_dir: Path, rows: list[dict]) -> None:
             f.write(json.dumps(r) + "\n")
 
 
-def _build_agent(cfg, *, market_context: bool = False, memory_text: str | None = None,
-                 rich_features: bool = False, model: str = ""):
+def _build_agent(cfg, *, market_context: bool = False, memory_text: str | None = None):
     """The one place forward.py constructs a production AgentEngine, so every knob in
     config.yaml reaches every call site. `memory_text` is the already-read
-    agent memory (tick_and_reflect reads it once); None means read it here.
-    `model=""` defers to cfg.agent.model."""
+    agent memory (tick_and_reflect reads it once); None means read it here."""
     from .engine import AgentEngine
     from .memory import read_memory
 
     # One source: the current block in journal/agent_memory.md. The backtest
-    # loss-bucket sentence (learn.lessons_from_runs) is no longer mixed in --
+    # loss-bucket sentence (the retired learn.lessons_from_runs) is no longer mixed in --
     # it is frozen at 2026-07-15 and is what drove the agent flat.
     if cfg.agent.use_lessons:
         lessons = read_memory() if memory_text is None else memory_text
     else:
         lessons = ""
     return AgentEngine(lessons=lessons, allow_short=cfg.agent.allow_short,
-                       market_context=market_context, rich_features=rich_features,
-                       model=model)
+                       market_context=market_context)
 
 
 def _positions(cfg, engine: str, bars: dict[str, pd.DataFrame],
@@ -305,16 +241,13 @@ def _positions(cfg, engine: str, bars: dict[str, pd.DataFrame],
             agent = _build_agent(cfg)
         return _agent_positions(eval_dir, {s: bars[s] for s in cfg.strategy.universe},
                                 agent)
-    if engine == "model":
-        return _model_positions(eval_dir, {s: bars[s]
-                                            for s in cfg.strategy.universe})
     from .strategies import build
 
     strat = build(engine, cfg.strategy.params)
     pos = {s: strat.positions(bars[s]) for s in cfg.strategy.universe}
     # Apply the configured decision overlay. Only the conviction gate is wired
     # into the forward path (it is a pure function of the signal, so it has an
-    # exact vectorized twin); other overlays need the bar-by-bar papertrade loop.
+    # exact vectorized twin).
     overlay = getattr(cfg.strategy, "overlay", "none")
     if overlay == "conviction":
         from .overlay import apply_conviction
@@ -323,7 +256,7 @@ def _positions(cfg, engine: str, bars: dict[str, pd.DataFrame],
     elif overlay not in ("none", ""):
         raise SystemExit(
             f"overlay {overlay!r} is not wired into the forward path "
-            "(only 'conviction' is; use papertrade.py for the others)"
+            "(only 'conviction' is)"
         )
     return pos, set()
 
@@ -646,7 +579,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="rhagent.forward")
     p.add_argument("--out-dir", default="journal/forward")
     p.add_argument("--eval-id", help="record dir name (default: engine name)")
-    p.add_argument("--engine", help="momentum|mean_reversion|agent|model "
+    p.add_argument("--engine", help="mean_reversion|agent "
                                     "(default: config strategy)")
     p.add_argument("--cost-bps", type=float, default=None,
                    help="per-side cost in bps (default: config.yaml strategy.cost_bps)")
@@ -660,14 +593,6 @@ def main(argv: list[str] | None = None) -> int:
                         "(SPY 1d/5d, breadth, momentum rank) to every prompt. "
                         "Use with its own --eval-id (agent_ctx); never on the "
                         "control agent record.")
-    p.add_argument("--rich-features", action="store_true",
-                   help="agent only: replace the 4-field feature line with the "
-                        "full technical snapshot (returns, vol, MA distance, "
-                        "RSI, volume ratio, 52w range). Use with its own "
-                        "--eval-id; never on the control agent record.")
-    p.add_argument("--model", default="",
-                   help="agent only: override cfg.agent.model for this record "
-                        "(e.g. a different NVIDIA catalog model). Empty = config.")
     args = p.parse_args(sys.argv[1:] if argv is None else argv)
 
     cfg = load()
@@ -676,17 +601,10 @@ def main(argv: list[str] | None = None) -> int:
     engine = args.engine or cfg.strategy.name
     if args.market_context and engine != "agent":
         p.error("--market-context requires --engine agent")
-    if args.rich_features and engine != "agent":
-        p.error("--rich-features requires --engine agent")
-    if args.model and engine != "agent":
-        p.error("--model requires --engine agent")
     eval_dir = Path(args.out_dir) / (args.eval_id or engine)
     if not args.report:
-        agent = (_build_agent(cfg, market_context=args.market_context,
-                              rich_features=args.rich_features, model=args.model)
-                 if engine == "agent" and (args.market_context or args.rich_features
-                                           or args.model)
-                 else None)
+        agent = (_build_agent(cfg, market_context=True)
+                 if engine == "agent" and args.market_context else None)
         res = tick_and_reflect(cfg, eval_dir, args.cost_bps, engine=engine,
                                fill=args.fill_mode, agent=agent)
         print(f"tick: appended {res['appended']} day(s), {res['total_days']} total")

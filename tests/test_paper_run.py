@@ -17,6 +17,26 @@ from rhagent import paper_run
 from rhagent.broker import MockBroker
 from rhagent.guardrails import Limits
 from rhagent.paper_account import AccountState
+from rhagent.strategies import REGISTRY
+from rhagent.strategies.base import Strategy
+
+
+class _Trend(Strategy):
+    """Test-only trend rule: long when the trailing `lookback`-bar return is positive."""
+
+    name = "trend"
+
+    def __init__(self, lookback=40):
+        self.lookback = lookback
+
+    def positions(self, bars: pd.DataFrame) -> pd.Series:
+        trailing = bars["close"].astype(float).pct_change(self.lookback)
+        return pd.Series(np.sign(trailing), index=bars.index).fillna(0).clip(lower=0)
+
+
+@pytest.fixture(autouse=True)
+def _trend_registered(monkeypatch):
+    monkeypatch.setitem(REGISTRY, _Trend.name, _Trend)
 
 
 def _trending_frame(n=60, start=100.0, step=1.0):
@@ -30,7 +50,7 @@ def _trending_frame(n=60, start=100.0, step=1.0):
 def _cfg(*, per_trade_max_usd=250.0, total_deployed_max_usd=2_000.0, universe=("AAPL",)):
     return SimpleNamespace(
         strategy=SimpleNamespace(
-            name="momentum", params={"lookback": 5}, universe=list(universe), overlay="none",
+            name="trend", params={"lookback": 5}, universe=list(universe), overlay="none",
         ),
         limits=Limits(
             per_trade_max_usd=per_trade_max_usd,
@@ -196,7 +216,7 @@ def test_position_bought_on_day_1_persists_and_is_marked_to_market_on_day_2(tmp_
         cfg, today=date(2026, 4, 2), cache_dir=cache_dir, state_path=state_path,
         journal_path=journal_path, halt_file=tmp_path / "HALT", fetch=_fake_fetch(cache_dir),
     )
-    # Already held -> momentum staying long proposes no new buy for AAPL.
+    # Already held -> trend staying long proposes no new buy for AAPL.
     assert r2["orders"] == 0
     state2 = AccountState.load(state_path)
     assert state2.positions["AAPL"].shares == shares_after_day1

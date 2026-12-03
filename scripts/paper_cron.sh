@@ -52,17 +52,6 @@ echo "== tick forward record (realistic fills) =="
 python -m rhagent.forward --eval-id mean_reversion_real --cost-bps 7 --fill-mode next_open \
   || tick_failed mean_reversion_real
 
-echo "== tick forward record (price-only model) =="
-# Sixth record: the small logistic model from rhagent.price_model -- trained
-# only on price history, no LLM, retrained on resolved labels each new bar.
-# Backtest showed no edge over buy-and-hold (rank IC ~0), so this record
-# exists to settle that with unbiased forward data, not because it earned it.
-# Same honest basis as mean_reversion_real. Needs the deep data/ cache
-# (scripts/fetch_long_history.py) to have any training depth at all.
-python -m rhagent.forward --engine model --eval-id model \
-  --cost-bps 7 --fill-mode next_open \
-  || tick_failed model
-
 echo "== tick forward record (agent) =="
 # The agent tick needs NVIDIA_API_KEY (one LLM call per symbol per new bar).
 # Without the key it can't run; don't let it kill the strategy record above.
@@ -76,21 +65,6 @@ if [ -n "${NVIDIA_API_KEY:-}" ]; then
   python -m rhagent.forward --engine agent --eval-id agent_ctx --market-context \
     || tick_failed agent_ctx
 
-  # Fifth record: no stock list. The agent hunts the whole US market (two model
-  # calls a day) and holds up to 10 names; needs duckdb + network to Hugging Face.
-  # Own dir, own price cache (data/open); a failure here is non-fatal like the rest.
-  python -m rhagent.open_universe \
-    || tick_failed agent_open
-
-  # Sixth record: agent_v2 -- rich technical features + market context on the
-  # flagship model (nemotron-3-ultra-550b). The control records keep their
-  # original basis; this one measures whether giving the model actual market
-  # structure (returns, vol, MA distance, RSI, volume, 52w range) plus the
-  # bigger model beats the 4-field prompt on nemotron-3.5-super-vl.
-  # market_context also keeps it out of the shared memory/reflection path.
-  python -m rhagent.forward --engine agent --eval-id agent_v2 --market-context \
-    --rich-features --model nvidia/nemotron-3-ultra-550b-a55b \
-    || tick_failed agent_v2
 else
   echo "NVIDIA_API_KEY not set -- skipping agent tick"
 fi

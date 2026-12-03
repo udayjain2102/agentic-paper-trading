@@ -1,7 +1,21 @@
+import numpy as np
 import pandas as pd
 
-from rhagent.strategies.momentum import Momentum
+from rhagent.strategies.base import Strategy
 from rhagent.strategy_runner import orders_from_positions, target_orders
+
+
+class _Trend(Strategy):
+    """Test-only trend rule: long when the trailing `lookback`-bar return is positive."""
+
+    name = "trend"
+
+    def __init__(self, lookback=40):
+        self.lookback = lookback
+
+    def positions(self, bars: pd.DataFrame) -> pd.Series:
+        trailing = bars["close"].astype(float).pct_change(self.lookback)
+        return pd.Series(np.sign(trailing), index=bars.index).fillna(0).clip(lower=0)
 
 
 def _bars(prices):
@@ -11,26 +25,26 @@ def _bars(prices):
 
 def test_buys_when_signal_long_and_not_held():
     bars = {"AAPL": _bars([100 + i for i in range(50)])}  # uptrend -> long
-    orders = target_orders(Momentum(lookback=40), bars, held=set(), notional_usd=250)
+    orders = target_orders(_Trend(lookback=40), bars, held=set(), notional_usd=250)
     assert orders == [("AAPL", "buy", 250)]
 
 
 def test_sells_when_signal_flat_and_held():
     bars = {"AAPL": _bars([100 - i for i in range(50)])}  # downtrend -> flat
-    orders = target_orders(Momentum(lookback=40), bars, held={"AAPL"}, notional_usd=250)
+    orders = target_orders(_Trend(lookback=40), bars, held={"AAPL"}, notional_usd=250)
     assert orders == [("AAPL", "sell", 250)]
 
 
 def test_no_order_when_already_in_desired_state():
     bars = {"AAPL": _bars([100 + i for i in range(50)])}  # long, already held
-    orders = target_orders(Momentum(lookback=40), bars, held={"AAPL"}, notional_usd=250)
+    orders = target_orders(_Trend(lookback=40), bars, held={"AAPL"}, notional_usd=250)
     assert orders == []
 
 
 def test_sell_liquidates_actual_held_value_not_fixed_notional():
     bars = {"AAPL": _bars([100 - i for i in range(50)])}  # downtrend -> flat
     orders = target_orders(
-        Momentum(lookback=40),
+        _Trend(lookback=40),
         bars,
         held={"AAPL"},
         notional_usd=250,

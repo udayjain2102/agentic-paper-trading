@@ -37,25 +37,18 @@ def _write_run(run_dir: Path, *, engine="mean_reversion", net=(0.01,)):
 
 def test_default_dashboard_writes_only_one_dashboard_html(tmp_path):
     mod = _dashboard_module()
-    paper = tmp_path / "journal" / "papertrade"
-    _write_run(paper / "2026-07-12T00-00-00Z-aaaaaaaa")
-    _write_run(tmp_path / "journal" / "forward" / "mean_reversion")
+    journal = tmp_path / "journal"
+    _write_run(journal / "forward" / "mean_reversion")
 
-    assert mod.main(["--base-dir", str(paper)]) == 0
+    assert mod.main(["--journal-dir", str(journal)]) == 0
 
     dashboard = tmp_path / "journal" / "dashboard.html"
     assert dashboard.exists()
     html = dashboard.read_text()
     assert "Trading Control Room" in html
     assert "Runbook" in html
-    # the run appears in the embedded control-room data blob
-    assert "2026-07-12T00-00-00Z-aaaaaaaa" in html
-
-    for legacy_dashboard in [
-        tmp_path / "journal" / "papertrade" / "dashboard.html",
-        tmp_path / "journal" / "forward" / "dashboard.html",
-    ]:
-        assert not legacy_dashboard.exists()
+    assert "mean_reversion_real" in html
+    assert not (journal / "forward" / "dashboard.html").exists()
 
 
 def test_every_js_render_target_exists_in_the_static_shell():
@@ -85,55 +78,6 @@ def test_rejected_order_count_reads_real_journal(tmp_path):
     )
     assert mod._rejected_order_count(journal) == 2
     assert mod._rejected_order_count(tmp_path / "missing.jsonl") == 0
-
-
-def test_bakeoff_survives_all_none_deflated(tmp_path, monkeypatch):
-    """A record too short for the bootstrap/fold stats must not crash
-    idxmax() on an all-NaN 'deflated' column."""
-    mod = _dashboard_module()
-    monkeypatch.setattr(mod, "robust_table", lambda base_dir: pd.DataFrame({
-        "engine": ["agent"], "overlay": ["none"], "point_sharpe": [0.1],
-        "deflated": [None], "fold_mean": [None], "fold_std": [None],
-        "ci_lo": [None], "ci_hi": [None], "beats_baseline": [False],
-        "n_return_days": [3],
-    }))
-    rows = mod._bakeoff_data(tmp_path, "agent")
-    assert rows[0]["deflated"] is None
-    assert "n/a" in rows[0]["fold"]
-
-
-def test_locked_buckets_rank_by_dollars_relative_to_size(tmp_path):
-    """The loss panel must surface the bucket that loses more than its share of
-    trades, in dollars -- not the biggest bucket, which is what a raw share of
-    losing-trade counts ranks first (and ranks first in the win panel too)."""
-    run = tmp_path / "r1"
-    _write_run(run)
-    # 6 quick trades: five +10 wins, one -1 loss. 4 slow trades: one +5 win,
-    # three -20 losses. Slow = 40% of trades but 60/61 of the loss dollars.
-    spec = [(1, 10.0)] * 5 + [(1, -1.0)] + [(8, 5.0)] + [(8, -20.0)] * 3
-    (run / "trades.jsonl").write_text("".join(
-        json.dumps({"symbol": f"S{i}", "side": "long", "holding_bars": bars,
-                    "pnl_abs": pnl, "outcome": "win" if pnl > 0 else "loss",
-                    # vol scattered across the list so it does not track holding time
-                    "entry_features": {"vol20": 0.01 + (i * 7 % 10) / 1000, "gap": 0.0}}) + "\n"
-        for i, (bars, pnl) in enumerate(spec)))
-
-    loss, win = _dashboard_module()._locked_buckets(run)
-
-    top = loss[0]
-    assert (top["dim"], top["bucket"]) == ("holding", "5+ bars")
-    assert abs(top["share"] - 60 / 61) < 1e-9 and abs(top["tradeShare"] - 0.4) < 1e-9
-    assert top["lift"] > 2
-    assert (win[0]["dim"], win[0]["bucket"]) != ("holding", "5+ bars")
-    for r in loss + win:
-        assert r["lift"] > 1                      # proportional buckets are not findings
-        assert r["dim"] not in ("symbol", "side")  # side=long is 100% of trades: lift 1
-        if r["dim"] == "holding":                 # never the bare "short"/"long" of a side
-            assert r["bucket"] in ("under 5 bars", "5+ bars")
-
-    empty = tmp_path / "r0"
-    _write_run(empty)
-    assert _dashboard_module()._locked_buckets(empty) == ([], [])
 
 
 # ---- single-page data layer: records, today, memory, experiments, health ----
@@ -234,22 +178,6 @@ def test_today_agents_counts_and_changes(tmp_path):
     assert mod._today_agents(tmp_path / "nothing") == []
 
 
-def test_today_open_newest_line_or_none(tmp_path):
-    mod = _dashboard_module()
-    fwd = tmp_path / "forward"
-    assert mod._today_open(fwd) is None
-    _jl(fwd / "agent_open" / "decisions.jsonl",
-        {"date": "2026-07-01", "status": "failed", "fail": "old"},
-        {"date": "2026-07-02", "status": "ok", "scan_date": "2026-07-01", "n_floor": 900,
-         "screens": [{"feature": "z20", "order": "lowest", "n": 5}], "screen_reason": "dips",
-         "candidates": 7, "positions": [{"symbol": "ZZ", "target": 1, "reason": "cheap"}],
-         "reason": "one name"})
-    o = mod._today_open(fwd)
-    assert (o["date"], o["status"], o["scanDate"], o["nFloor"], o["candidates"]) == ("2026-07-02", "ok", "2026-07-01", 900, 7)
-    assert o["positions"] == [{"symbol": "ZZ", "target": 1, "reason": "cheap"}]
-    assert o["screenReason"] == "dips" and o["reason"] == "one name" and o["fail"] is None
-
-
 def test_today_rule_enter_exit_held(tmp_path, monkeypatch):
     mod = _dashboard_module()
     idx = pd.to_datetime(["2026-07-01", "2026-07-02"])
@@ -325,10 +253,9 @@ def _levels(items):
 def test_health_record_freshness_levels():
     mod = _dashboard_module()
     lv = _levels(mod._chk_records([_rec("a", 0), _rec("b", 1), _rec("c", 3), _rec("d", 4),
-                                  _rec("e", missing=True), _rec("agent_open", missing=True),
-                                  _rec("f", behind=None)]))
+                                  _rec("e", missing=True), _rec("f", behind=None)]))
     assert lv == {"record:a": "ok", "record:b": "warn", "record:c": "warn", "record:d": "bad",
-                  "record:e": "bad", "record:agent_open": "warn", "record:f": "warn"}
+                  "record:e": "bad", "record:f": "warn"}
 
 
 def test_health_outage_both_ways(tmp_path):
@@ -340,22 +267,6 @@ def test_health_outage_both_ways(tmp_path):
         {"date": "2026-07-02", "symbol": "A", "status": "failed"},
         {"date": "2026-07-02", "symbol": "B", "status": "ok"})
     assert _levels(mod._chk_outage(tmp_path)) == {"outage:agent": "bad", "outage:agent_ctx": "ok"}
-
-
-def test_health_agent_open_failure_and_stuck(tmp_path):
-    mod = _dashboard_module()
-    eval_dir, data = tmp_path / "forward" / "agent_open", tmp_path / "data"
-    _jl(eval_dir / "decisions.jsonl", {"date": "2026-06-20", "status": "ok"})
-    (eval_dir / "positions.csv").write_text("date,symbol,pos,status\n2026-06-20,ZZ,1,ok\n")
-    _returns(tmp_path / "forward", "agent_open", [])
-    ok_open = {"date": "2026-07-05", "status": "ok", "fail": None}
-    assert mod._chk_open(tmp_path / "x", None, data, NOW) == []
-    items = mod._chk_open(tmp_path / "forward", ok_open, data, NOW)
-    assert _levels(items) == {"open:decision": "ok", "open:stuck": "warn"}
-    assert "2026-06-20" in items[1]["detail"] and "ZZ" in items[1]["detail"]
-    _jl(tmp_path / "y" / "agent_open" / "decisions.jsonl", {"date": "2026-07-05", "status": "ok"})
-    bad = mod._chk_open(tmp_path / "y", {"date": "2026-07-05", "status": "failed", "fail": "HTTP 500"}, data, NOW)
-    assert bad[0]["level"] == "bad" and "HTTP 500" in bad[0]["detail"]
 
 
 def test_health_memory_and_data_rules():
@@ -381,12 +292,12 @@ def test_new_sections_on_partial_state_and_level_is_worst(tmp_path):
     journal = tmp_path / "journal"
     _spy(tmp_path / "data")
     _returns(journal / "forward", "mean_reversion_real", [0.01, 0.0, 0.0, 0.0, 0.0])
-    out = mod._new_sections(journal / "papertrade", _stub_cfg(), tmp_path / "data", NOW)
+    out = mod._new_sections(journal, _stub_cfg(), tmp_path / "data", NOW)
     assert out["asOf"] == "2026-07-06"
-    assert [r["id"] for r in out["records"]] == ["mean_reversion_real", "mean_reversion", "agent", "agent_ctx", "agent_open"]
-    assert out["healthLevel"] == "bad"      # four records missing
+    assert [r["id"] for r in out["records"]] == ["mean_reversion_real", "mean_reversion", "agent", "agent_ctx"]
+    assert out["healthLevel"] == "bad"      # three records missing
     assert _levels(out["health"])["record:mean_reversion_real"] == "ok"
-    assert out["today"]["date"] == "2026-07-06" and out["today"]["open"] is None
+    assert out["today"]["date"] == "2026-07-06" and "open" not in out["today"]
 
 
 def test_corrupt_inputs_give_empty_values_and_health_not_exceptions(tmp_path):
@@ -395,7 +306,7 @@ def test_corrupt_inputs_give_empty_values_and_health_not_exceptions(tmp_path):
     fwd = journal / "forward"
     data.mkdir()
     (data / "SPY.csv").write_text("not,a\ncsv at all\n\x00\x01")
-    for rid in ("mean_reversion_real", "agent", "agent_ctx", "agent_open"):
+    for rid in ("mean_reversion_real", "agent", "agent_ctx"):
         (fwd / rid).mkdir(parents=True)
         (fwd / rid / "returns.csv").write_text("garbage\n\x00")
         (fwd / rid / "decisions.jsonl").write_text('{"date": "2026-07-01", "sy')   # truncated line
@@ -403,14 +314,14 @@ def test_corrupt_inputs_give_empty_values_and_health_not_exceptions(tmp_path):
     (journal / "paper_orders.jsonl").write_text('{"event": "paper_ru')
     (journal / "paper_account.json").write_text("{")
     (journal / "agent_memory.md").write_bytes(b"\xff\xfe\x00")
-    out = mod._new_sections(journal / "papertrade", _stub_cfg(), data, NOW)
+    out = mod._new_sections(journal, _stub_cfg(), data, NOW)
     assert out["asOf"] is None
     assert all(r["missing"] for r in out["records"])
-    assert out["today"]["open"] is None and out["today"]["agents"] == []
+    assert out["today"]["agents"] == []
     assert out["today"]["rule"] is None and out["today"]["paper"] is None
     assert out["memory"] == {"date": None, "bullets": [], "legacy": False, "archiveEntries": 0}
     built = {h["id"] for h in out["health"] if h["id"].startswith("build:")}
-    assert {"build:asOf", "build:record:agent", "build:today.open", "build:today.agents",
+    assert {"build:asOf", "build:record:agent", "build:today.agents",
             "build:today.rule", "build:today.paper", "build:memory"} <= built
     assert out["healthLevel"] == "bad"
 
@@ -420,20 +331,18 @@ def test_corrupt_experiments_file_gives_empty_list_and_health(tmp_path, monkeypa
     bad = tmp_path / "results.jsonl"
     bad.write_text('{"created": "2026-07-01", "experiment": "e", "var')
     monkeypatch.setattr(mod, "_EXPERIMENTS", bad)
-    out = mod._new_sections(tmp_path / "journal" / "papertrade", _stub_cfg(), tmp_path / "data", NOW)
+    out = mod._new_sections(tmp_path / "journal", _stub_cfg(), tmp_path / "data", NOW)
     assert out["experiments"] == []
     assert "build:experiments" in {h["id"] for h in out["health"]}
 
 
-def test_build_data_keeps_every_old_key_and_adds_the_new_ones(tmp_path, monkeypatch):
+def test_build_data_has_every_payload_key(tmp_path, monkeypatch):
     mod = _dashboard_module()
     shutil.copy(Path(__file__).resolve().parents[1] / "config.yaml", tmp_path / "config.yaml")
     monkeypatch.chdir(tmp_path)
-    _write_run(Path("journal/papertrade/2026-07-12T00-00-00Z-aaaaaaaa"))
     _write_run(Path("journal/forward/mean_reversion"))
-    data = mod._build_data(Path("journal/papertrade"))
-    old = {"updated", "lockedEngine", "lockedOverlay", "guardrails", "thresholds", "forward", "bakeoff",
-           "curveDaily", "curveDates", "runs", "winScore", "winTrades", "buckets", "winBuckets",
+    data = mod._build_data(Path("journal"))
+    old = {"updated", "lockedEngine", "lockedOverlay", "guardrails", "forward",
            "runbook", "reflections", "actionsUrl"}
     new = {"asOf", "records", "today", "memory", "experiments", "health", "healthLevel"}
     assert old <= set(data) and new <= set(data)
@@ -472,8 +381,42 @@ def test_health_decision_failures_last_30d(tmp_path):
         {"date": "2026-07-01", "symbol": "A", "status": "failed"},
         {"date": "2026-07-02", "symbol": "A", "status": "failed"},
         {"date": "2026-07-02", "symbol": "B", "status": "ok"})
-    _jl(fwd / "agent_open" / "decisions.jsonl",
-        {"date": "2026-07-03", "status": "ok"})
     lv = _levels(mod._chk_decisions(fwd, NOW.date()))
-    assert lv == {"decisions:agent": "warn", "decisions:agent_ctx": "bad",
-                  "decisions:agent_open": "ok"}
+    assert lv == {"decisions:agent": "warn", "decisions:agent_ctx": "bad"}
+
+
+def test_build_data_degrades_on_truncated_jsonl_and_bad_utf8(tmp_path, monkeypatch):
+    mod = _dashboard_module()
+    shutil.copy(Path(__file__).resolve().parents[1] / "config.yaml", tmp_path / "config.yaml")
+    monkeypatch.chdir(tmp_path)
+    journal = Path("journal")
+    _write_run(journal / "forward" / "mean_reversion")
+    (journal / "paper_orders.jsonl").write_text(
+        json.dumps({"event": "order_rejected"}) + "\n" + '{"event": "order_rej')
+    (journal / "agent_memory.md").write_bytes(b"## 2026-07-01\n\xff\xfe- lesson\n")
+    data = mod._build_data(journal)
+    assert data["guardrails"]["rejectedOrders"] is None
+    assert data["reflections"] == []
+    assert data["forward"]["baseline"]["days"] == 1
+    built = {h["id"] for h in data["health"]}
+    assert {"build:rejectedOrders", "build:reflections"} <= built
+    assert data["healthLevel"] != "ok"
+    json.dumps(data)
+
+
+def test_forward_leg_basis_comes_from_metadata_or_is_unknown(tmp_path):
+    mod = _dashboard_module()
+    snap = tmp_path / "agent"
+    snap.mkdir()
+    (snap / "run.json").write_text(json.dumps({"cost_bps": 7.0, "fill_mode": "next_open"}))
+    leg = mod._forward_leg(snap)
+    assert (leg["days"], leg["costBps"], leg["fillMode"]) == (0, 7.0, "next_open")
+    none = mod._forward_leg(tmp_path / "absent")
+    assert (none["costBps"], none["fillMode"]) == (None, None)
+    bare = tmp_path / "bare"
+    _write_run(bare)
+    meta = json.loads((bare / "run.json").read_text())
+    del meta["cost_bps"]
+    (bare / "run.json").write_text(json.dumps(meta))
+    assert (mod._forward_leg(bare)["costBps"], mod._forward_leg(bare)["fillMode"]) == (None, None)
+    assert "unknown cost" in mod._TEMPLATE

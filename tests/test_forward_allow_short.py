@@ -85,7 +85,6 @@ def test_use_lessons_false_sends_no_lessons_block(monkeypatch, tmp_path):
     )
     # if the knob leaks, these would be pulled into the prompt
     monkeypatch.setattr("rhagent.memory.read_memory", lambda *a, **k: "MEMORY_LEAK")
-    monkeypatch.setattr("rhagent.learn.lessons_from_runs", lambda *a, **k: "LESSONS_LEAK")
 
     seen = []
 

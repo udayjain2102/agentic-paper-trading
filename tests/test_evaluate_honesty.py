@@ -4,7 +4,6 @@ on thin samples again."""
 import json
 
 import pandas as pd
-import pytest
 
 from rhagent.evaluate import aggregate
 from rhagent.evaluate_robust import bootstrap_sharpe_ci, deflated_sharpe, fold_sharpe
@@ -68,14 +67,3 @@ def test_forward_report_does_not_crash_on_a_thin_sample(tmp_path):
     run_dir = tmp_path / "forward" / "mean_reversion"
     _write_thin_run(run_dir)
     forward._report(run_dir)  # must not raise
-
-
-def test_papertrade_print_report_does_not_crash_on_a_thin_sample(tmp_path, capsys):
-    from rhagent import papertrade
-
-    run_dir = tmp_path / "papertrade" / "run1"
-    _write_thin_run(run_dir, engine="scripted")
-    papertrade._print_report(run_dir)  # must not raise
-    out = capsys.readouterr().out
-    assert "n/a (needs" in out
-

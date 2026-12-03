@@ -6,12 +6,10 @@ position series and never performs I/O. See ``base.Strategy``.
 
 from .base import Strategy
 from .mean_reversion import MeanReversion
-from .momentum import Momentum
 
 # Single-symbol strategies only. Pairs is two-symbol and handled separately.
 REGISTRY: dict[str, type] = {
     MeanReversion.name: MeanReversion,
-    Momentum.name: Momentum,
 }
 
 

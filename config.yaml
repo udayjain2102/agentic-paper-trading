@@ -64,9 +64,8 @@ agent:
 #   winprob            1.16          0.53
 # Caveat: conviction's 95% CI lower bound still sits ~0, so this is the best
 # candidate, not a statistically-proven edge — confirm with forward OOS data.
-# The `overlay` field applies in the paper-trade evaluation path (papertrade.py);
-# the conviction overlay is also wired into the forward path (forward.py) — see
-# apply_conviction there. Other overlays (bucket, winprob) are paper-trade-only.
+# The `overlay` field is applied in the forward path (forward.py) via
+# apply_conviction; "none" and "conviction" are the only supported values.
 # This block is only used when the runner is invoked with STRATEGY_MODE=true; the
 # default (no env var) keeps the LLM agent.
 strategy:
@@ -94,11 +93,3 @@ strategy:
     IBM, INTC, JNJ, JPM, KO, LIN, LLY, LOW, MA, MCD, MDT, META, MRK, MS, MSFT,
     NFLX, NKE, NOW, NVDA, ORCL, PEP, PFE, PG, PM, QCOM, SBUX, SPY, T, TMO, TSLA,
     TXN, UNH, UNP, V, VZ, WFC, WMT]
-
-# Fifth forward record (agent_open): no stock list. The agent hunts the whole US
-# market each day; only this tradability FLOOR (a rule, not a list) bounds it.
-open_universe:
-  min_price: 5.0                # last close at or above this
-  min_dollar_volume: 20000000   # median close*volume over the last 20 bars
-  max_positions: 10             # each position is 1/max_positions of the book
-  max_candidates: 40            # names shown to the agent after its screens

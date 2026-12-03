@@ -1,4 +1,4 @@
-"""AgentEngine: fake-model unit tests + a papertrade integration run (no network)."""
+"""AgentEngine: fake-model unit tests (no network)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import pandas as pd
 
 from rhagent.engine import AgentEngine, Decision
-from rhagent.papertrade import PaperTrader
 
 
 def _hist(closes):
@@ -221,37 +220,6 @@ def test_timeout_is_distinguishable():
     assert d.status == "failed"
 
 
-class _Source:
-    def __init__(self, frames):
-        self._frames = frames
-
-    def bars(self):
-        return self._frames
-
-
-def test_integration_trades_written(tmp_path):
-    idx = pd.date_range("2024-01-01", periods=4, freq="D")
-    frames = {
-        "AAA": pd.DataFrame(
-            {"open": [10, 11, 12, 13], "high": [10, 11, 12, 13],
-             "low": [10, 11, 12, 13], "close": [10, 11, 12, 13]}, index=idx),
-        "BBB": pd.DataFrame(
-            {"open": [20, 19, 18, 17], "high": [20, 19, 18, 17],
-             "low": [20, 19, 18, 17], "close": [20, 19, 18, 17]}, index=idx),
-    }
-    fake = lambda p: json.dumps({"target": 1, "reason": "long it"})
-    trader = PaperTrader(
-        engine=AgentEngine(complete=fake), source=_Source(frames),
-        out_dir=tmp_path,
-    )
-    run_dir = trader.run()
-
-    lines = (run_dir / "trades.jsonl").read_text().splitlines()
-    assert lines
-    for line in lines:
-        assert json.loads(line)["trade_id"]
-
-
 def test_reason_missing_its_opening_quote_still_yields_the_verdict():
     """Raw replies captured live 2026-11-13: the target is intact, only the
     reason string lost its opening quote. One of these excluded a whole day."""
@@ -300,32 +268,3 @@ def test_a_rate_limit_or_parse_failure_does_not_trip_the_cutoff():
     eng = AgentEngine(complete=lambda p: next(replies), allow_short=True)
     assert eng.decide("AAA", _hist([10, 11, 12, 13, 14, 15, 16]), 0.0).status == "failed"
     assert eng.decide("AAA", _hist([10, 11, 12, 13, 14, 15, 16]), 0.0).status == "ok"
-
-
-def test_rich_features_prompt_fields_and_short_history():
-    """rich_features=True swaps the 4-field line for the technical snapshot;
-    it must still render on very short history without NaN/inf leaking into
-    the prompt (the model would just see garbage tokens)."""
-    closes = [10 + i * 0.1 for i in range(80)]
-    hist = _hist(closes)
-    hist["volume"] = [1_000_000.0] * len(closes)
-    captured = {}
-
-    def fake(prompt):
-        captured["p"] = prompt
-        return json.dumps({"target": 1, "reason": "ok"})
-
-    AgentEngine(complete=fake, allow_short=True, rich_features=True).decide(
-        "AAA", hist, 0.0)
-    p = captured["p"]
-    for field in ("ret1d=", "ret5d=", "ret20d=", "ret60d=", "vol20d=",
-                  "volratio=", "distma20=", "distma50=", "rsi14=",
-                  "volu_ratio=", "range52w=", "current_pos="):
-        assert field in p
-    assert "nan" not in p.lower() and "inf" not in p.lower()
-
-    # Two-bar history: every lookback degrades, nothing raises.
-    tiny = _hist([10.0, 11.0])
-    tiny["volume"] = [5.0, 6.0]
-    AgentEngine(complete=fake, rich_features=True).decide("BBB", tiny, 0.0)
-    assert "nan" not in captured["p"].lower()
