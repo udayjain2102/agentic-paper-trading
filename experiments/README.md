@@ -24,6 +24,8 @@ commit. To reproduce a result, use the code at the git sha below:
 | `other_markets` | `630ae350` | `c46cd844` | `PYTHONPATH=src uv run --with-requirements requirements.txt --with duckdb --with scikit-learn python experiments/other_markets.py data_long` |
 | `pit_universe` | `c46cd844` | `32276eb5` | `PYTHONPATH=src uv run --with-requirements requirements.txt --with duckdb --with scikit-learn python experiments/pit_universe.py data_long` |
 
+The shas pin the code, not the input data. `fetch_prices.py` (and `other_markets.py` / `pit_universe.py` at their shas) read `https://huggingface.co/datasets/defeatbeta/yahoo-finance-data/resolve/main/...`, and `main` changes whenever the dataset updates. So a rerun today can differ from the recorded rows, most of all for the open-ended variants (`since_selection`, `ft15`). For an exact rerun, pin the dataset by replacing `main` in that URL with a dataset commit sha. The revision used for the 2026-11-13 runs is no longer on the Hub: as of 2026-12-03 the dataset history was squashed into one commit, `5b1616de`. So the logged rows can only be approximated, not matched exactly.
+
 Rule: fix the pass/fail bar before the first run, record the result either way,
 and never delete a row.
 
