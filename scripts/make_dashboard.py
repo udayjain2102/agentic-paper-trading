@@ -196,8 +196,8 @@ def _excluded_rate(eval_dir: Path) -> dict | None:
                  because its P&L is computed against a position the retry will
                  change. A skipped date leaves no row, so the successor is
                  approximated as the next row date on that symbol's file.
-    Returns {"candidate": n, "excluded": m, "rate": r} or None when there are
-    no candidate days.
+    Returns counts, the exclusion rate, and the last pos date, or None when
+    there are no candidate days.
     """
     frames = []
     lo = hi = None
@@ -237,7 +237,7 @@ def _excluded_rate(eval_dir: Path) -> dict | None:
     excluded = {d for d in cand
                 if d in successors or any(s != "ok" for s in per_date[d])}
     return {"candidate": len(cand), "excluded": len(excluded),
-            "rate": len(excluded) / len(cand)}
+            "rate": len(excluded) / len(cand), "lastPos": hi.date().isoformat()}
 
 
 def _drawdown_reason(dd: float, trough: str) -> str:
@@ -281,8 +281,10 @@ def _criteria(spec: dict, stats: dict, excluded, shared_map) -> list[dict]:
         chip("maxdd", "Biggest fall from a peak", _pct(dd), None)
     if rid in AGENT_RECORDS:
         ex = excluded or {}
+        ex_remaining = (_bdays_between(date.fromisoformat(ex["lastPos"]), spec["judge"])
+                        if ex and spec["judge"] else 0)
         ex_locked = ex and locked("excluded", excluded=ex["excluded"],
-                                  candidate=ex["candidate"], remaining_bdays=remaining)
+                                  candidate=ex["candidate"], remaining_bdays=ex_remaining)
         chip("excluded", f"Fewer than {EXCLUDED_LIMIT:.0%} of days skipped",
              (f"{ex['rate'] * 100:.1f}% ({ex['excluded']}/{ex['candidate']})"
               if ex else "—"),

@@ -146,7 +146,8 @@ def test_excluded_rate_window_and_failed_day(tmp_path):
     # window 01-05..01-09: 5 candidate days. 01-08 is failed AND its successor
     # 01-09 is held out (the scorer's successor rule), even though AAA's row
     # there is ok -> 2/5 excluded, not 1/5.
-    assert ex == {"candidate": 5, "excluded": 2, "rate": pytest.approx(0.4)}
+    assert ex == {"candidate": 5, "excluded": 2, "rate": pytest.approx(0.4),
+                  "lastPos": "2026-01-09"}
 
 
 def test_excluded_rate_counts_trailing_failures(tmp_path):
@@ -162,7 +163,12 @@ def test_excluded_rate_counts_trailing_failures(tmp_path):
                [(f"2026-01-0{n}", 0.0, "ok") for n in (5, 6, 7, 8, 9)])
     ex = mod._excluded_rate(d)
     # 5 candidate days (05..09), 08 and 09 excluded -> 2/5, not 0/3.
-    assert ex == {"candidate": 5, "excluded": 2, "rate": pytest.approx(0.4)}
+    assert ex == {"candidate": 5, "excluded": 2, "rate": pytest.approx(0.4),
+                  "lastPos": "2026-01-09"}
+    spec = {"id": "agent", "judge": date(2026, 1, 30), "required_days": 20}
+    criteria = {c["key"]: c for c in mod._criteria(spec, mod._record_stats(d), ex, {})}
+    assert criteria["excluded"]["locked"]  # 2 / (5 + 15) is exactly 10%.
+    assert not criteria["days"]["locked"]  # 3 + 17 can reach 20.
 
 
 def test_excluded_rate_none_without_candidates(tmp_path):
@@ -175,10 +181,10 @@ def test_excluded_rate_none_without_candidates(tmp_path):
     # AAA's legacy row shares the day -> status != ok -> the day is excluded,
     # same as the scorer's st != "ok" rule.
     assert mod._excluded_rate(d) == {"candidate": 1, "excluded": 1,
-                                     "rate": pytest.approx(1.0)}
+                                     "rate": pytest.approx(1.0), "lastPos": "2026-01-05"}
     _write_pos(d, "AAA", [("2026-01-05", 0.0, "ok")])
     assert mod._excluded_rate(d) == {"candidate": 1, "excluded": 0,
-                                     "rate": pytest.approx(0.0)}
+                                     "rate": pytest.approx(0.0), "lastPos": "2026-01-05"}
 
 
 def test_criteria_verdicts_on_synthetic(tmp_path):
@@ -279,24 +285,24 @@ def test_market_summary_appears_in_answer_only_when_locked(tmp_path):
     _write_pos(ctx, "AAA", [("2026-11-18", 0.0, "ok"), ("2026-11-19", 0.0, "ok"),
                            ("2026-11-20", 0.0, "failed")])
     spec = next(r for r in mod.RECORDS if r["id"] == "agent_ctx")
-    spec.update(judge=date(2026, 12, 1), required_days=11)
+    spec.update(judge=date(2026, 12, 2), required_days=12)
 
     def build():
         return mod._build(journal, tmp_path / "data", tmp_path / "bars.yaml",
                           tmp_path / "ledger.jsonl", date(2026, 11, 30))
 
-    # Two late-scored days plus eight available weekdays: the day count locks,
-    # but the exclusion rate could still drop below 10% (1 / 11).
+    # Two scored days plus nine weekdays cannot reach 12. Eight weekdays
+    # after the last decision can still bring the exclusion rate to 1 / 11.
     d = build()
     record = next(r for r in d["records"] if r["id"] == "agent_ctx")
     assert {c["key"] for c in record["criteria"] if c["locked"]} == {"days"}
     assert "The AI agent with market summary can no longer pass." in d["answer"]
-    # By November 30 only seven weekdays are left, so 1 / 10 locks exactly.
-    spec.update(judge=date(2026, 11, 30), required_days=9)
+    # By December 1 only seven weekdays follow the last decision, so 1 / 10 locks.
+    spec.update(judge=date(2026, 12, 1), required_days=10)
     d = build()
     record = next(r for r in d["records"] if r["id"] == "agent_ctx")
     assert {c["key"] for c in record["criteria"] if c["locked"]} == {"excluded"}
-    spec["judge"] = date(2026, 12, 1)
+    spec["judge"] = date(2026, 12, 2)
     assert "market summary" not in build()["answer"]
 
 

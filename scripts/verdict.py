@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import pandas as pd  # noqa: E402
 import yaml  # noqa: E402
 
+from rhagent.bar_lock import EXCLUDED_LIMIT, MAX_DRAWDOWN, locked  # noqa: E402
 from rhagent.evaluate_robust import bootstrap_sharpe_ci  # noqa: E402
 
 RECORDS = ("mean_reversion_real", "agent", "agent_ctx")
@@ -31,7 +32,7 @@ JUDGE_DATES = {
 }
 MIN_DAYS = {"mean_reversion_real": 110, "agent": 90, "agent_ctx": 90}
 AGENT_RECORDS = {"agent", "agent_ctx"}
-EXCLUDED_LIMIT = 0.10
+_DRAWDOWN_TOLERANCE = 1e-12
 
 
 def _metrics(s: pd.Series) -> dict:
@@ -95,8 +96,8 @@ def judge(series: dict[str, pd.Series],
                 _line("sharpe_ci_lower", "Sharpe CI lower", m["sharpe_lo"],
                       "> 0",
                       m["sharpe_lo"] is not None and m["sharpe_lo"] > 0),
-                _line("maxdd", "max drawdown", m["maxdd"], ">= -3.00%",
-                      m["maxdd"] >= -0.03 - 1e-12),
+                _line("maxdd", "max drawdown", m["maxdd"], f">= {MAX_DRAWDOWN:.2%}",
+                      m["maxdd"] >= MAX_DRAWDOWN - _DRAWDOWN_TOLERANCE),
             ]
         elif name == "agent":
             if have_rule:
@@ -326,24 +327,26 @@ def _line_status(name: str, line: dict, judge_date: date, today: date,
 
     key = line["key"]
     value = line["value"]
-    if key == "maxdd":
+    if key == "maxdd" and locked(key, max_drawdown=value,
+                                 drawdown_tolerance=_DRAWDOWN_TOLERANCE):
         eq = (1.0 + info["series"]).cumprod()
         reached = (eq / eq.cummax() - 1.0).idxmin().date()
         return "FAILED (locked)", (f"it fell {-value:.2%} from its peak "
-                                  f"on {reached}, beyond the 3% limit.")
+                                  f"on {reached}, beyond the {abs(MAX_DRAWDOWN):.0%} limit.")
     if key == "days" and value:
         sessions = _sessions_left(info["series"].index.max(), judge_date)
         minimum = MIN_DAYS[name]
-        if value + sessions < minimum:
+        if locked(key, days=value, required_days=minimum, remaining_bdays=sessions):
             return "FAILED (locked)", (f"it has {value} scored days and at most "
                                       f"{sessions} sessions left before "
                                       f"{judge_date}, short of {minimum}.")
     if key == "excluded" and info["excluded"]["last_pos"] is not None:
         sessions = _sessions_left(info["excluded"]["last_pos"], judge_date)
-        maximum = value["candidate"] + sessions
-        if value["excluded"] >= EXCLUDED_LIMIT * maximum:
+        if locked(key, excluded=value["excluded"], candidate=value["candidate"],
+                  remaining_bdays=sessions):
+            maximum = value["candidate"] + sessions
             return "FAILED (locked)", (f"{value['excluded']} excluded days "
-                                      f"already reach 10% of the most candidate "
+                                      f"already reach {EXCLUDED_LIMIT:.0%} of the most candidate "
                                       f"days possible by {judge_date} ({maximum}).")
     return "SHORT", None
 
