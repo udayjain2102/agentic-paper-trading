@@ -149,42 +149,64 @@ def judge(series: dict[str, pd.Series],
     return results
 
 
-def _pos_frames(record_dir: Path) -> list[pd.DataFrame]:
-    frames = []
+def _pos_frames(record_dir: Path) -> dict[str, pd.DataFrame]:
+    frames = {}
     for path in sorted(record_dir.glob("pos_*.csv")):
         df = pd.read_csv(path, parse_dates=["date"]).set_index("date").sort_index()
         if len(df):
-            frames.append(df)
+            frames[path.stem.removeprefix("pos_")] = df
     return frames
 
 
-def _excluded_detail(record_dir: Path, run: dict, returns: pd.Series) -> dict:
+def _excluded_detail(record_dir: Path, run: dict, returns: pd.Series,
+                     *, state: Path | None = None) -> dict:
     frames = _pos_frames(record_dir)
+    bar_paths = {sym: state / "data" / f"{sym}.csv" for sym in run.get("symbols", [])} \
+        if state is not None else {}
+    from_bars = bool(bar_paths) and all(path.is_file() for path in bar_paths.values())
     empty = {"num": 0, "den": 0, "dates": [], "ever_failed": (0, None),
-             "missing_from_returns": None}
+             "missing_from_returns": None, "last_pos": None, "from_bars": from_bars}
     if not frames:
         return empty
 
-    all_dates = set().union(*(set(df.index) for df in frames))
+    all_dates = set().union(*(set(df.index) for df in frames.values()))
     start_raw = run.get("start")
     start = pd.Timestamp(start_raw) if start_raw else None
-    last_pos = max(df.index.max() for df in frames)
-    candidates = {d for d in all_dates
+    last_pos = max(df.index.max() for df in frames.values())
+    bar_dates = {
+        sym: pd.DatetimeIndex(pd.read_csv(path, usecols=["date"],
+                                          parse_dates=["date"])["date"])
+        .unique().sort_values()
+        for sym, path in bar_paths.items()
+    } if from_bars else {}
+    candidate_dates = set().union(*bar_dates.values()) if from_bars else all_dates
+    candidates = {d for d in candidate_dates
                   if (start is None or d >= start) and d <= last_pos}
     sorted_candidates = sorted(candidates)
     cand_rank = {d: i for i, d in enumerate(sorted_candidates)}
 
     excluded: set = set()
-    for df in frames:
+    for sym, df in frames.items():
         idx = df.index
         status = df["status"] if "status" in df.columns else \
             pd.Series("legacy", index=idx)
+        if from_bars:
+            if sym not in bar_dates:
+                continue
+            bars = bar_dates[sym]
+            idx = bars[(bars >= idx.min()) & (bars <= last_pos)]
+            missing = ~idx.isin(df.index)
+            status = status.reindex(idx)
+            unsettled = (status == "failed").to_numpy() | missing
+        else:
+            unsettled = (status == "failed").to_numpy()
         excluded |= set(idx[(status != "ok").to_numpy()])
-        failed_locs = (status == "failed").to_numpy().nonzero()[0]
-        succ_locs = failed_locs + 1
+        succ_locs = unsettled.nonzero()[0] + 1
         succ_locs = succ_locs[succ_locs < len(idx)]
         if len(succ_locs):
             excluded |= set(idx.take(succ_locs))
+        if from_bars:
+            continue
         # Cap-skipped dates: forward.py omits them from pos_<SYM>.csv entirely,
         # so a candidate date inside this symbol's pos range but absent from
         # its index was skipped; its successor is held out too.
@@ -227,7 +249,8 @@ def _excluded_detail(record_dir: Path, run: dict, returns: pd.Series) -> dict:
     return {"num": len(excluded), "den": den,
             "dates": sorted(excluded),
             "ever_failed": (len(ever_failed_dates), ever_frac),
-            "missing_from_returns": missing}
+            "missing_from_returns": missing, "last_pos": last_pos,
+            "from_bars": from_bars}
 
 
 def _fixed_returns(bars: pd.DataFrame, pos: pd.Series, cost_bps: float) -> pd.Series:
@@ -288,7 +311,45 @@ def _sharpe_ci(m: dict) -> str:
     return f"[{m['sharpe_lo']:.3f}, {m['sharpe_hi']:.3f}]"
 
 
-def _line_text(line: dict, corrected: dict, corr_metrics: dict | None) -> str:
+def _sessions_left(last: pd.Timestamp, judge_date: date) -> int:
+    # Weekdays include market holidays, giving a conservative upper bound.
+    return len(pd.bdate_range(last + pd.Timedelta(days=1), judge_date))
+
+
+def _line_status(name: str, line: dict, judge_date: date, today: date,
+                 info: dict) -> tuple[str, str | None]:
+    """Return the display status and, for a locked line, its explanation."""
+    if line["passed"]:
+        return "PASS", None
+    if today >= judge_date:
+        return "FAIL", None
+
+    key = line["key"]
+    value = line["value"]
+    if key == "maxdd":
+        eq = (1.0 + info["series"]).cumprod()
+        reached = (eq / eq.cummax() - 1.0).idxmin().date()
+        return "FAILED (locked)", (f"it fell {-value:.2%} from its peak "
+                                  f"on {reached}, beyond the 3% limit.")
+    if key == "days" and value:
+        sessions = _sessions_left(info["series"].index.max(), judge_date)
+        minimum = MIN_DAYS[name]
+        if value + sessions < minimum:
+            return "FAILED (locked)", (f"it has {value} scored days and at most "
+                                      f"{sessions} sessions left before "
+                                      f"{judge_date}, short of {minimum}.")
+    if key == "excluded" and info["excluded"]["last_pos"] is not None:
+        sessions = _sessions_left(info["excluded"]["last_pos"], judge_date)
+        maximum = value["candidate"] + sessions
+        if value["excluded"] >= EXCLUDED_LIMIT * maximum:
+            return "FAILED (locked)", (f"{value['excluded']} excluded days "
+                                      f"already reach 10% of the most candidate "
+                                      f"days possible by {judge_date} ({maximum}).")
+    return "SHORT", None
+
+
+def _line_text(line: dict, status: str, corrected: dict,
+               corr_metrics: dict | None) -> str:
     key = line["key"]
     if key == "days":
         value = str(line["value"])
@@ -327,20 +388,20 @@ def _line_text(line: dict, corrected: dict, corr_metrics: dict | None) -> str:
     else:
         value = str(line["value"])
         corr = ""
-    verdict = "PASS" if line["passed"] else "FAIL"
-    return f"{line['label']}: {value} {line['threshold']} -> {verdict}{corr}"
+    return f"{line['label']}: {value} {line['threshold']} -> {status}{corr}"
 
 
 def _print_record(name: str, result: dict, info: dict, corrected: dict,
-                  corrected_note: str | None, today: date) -> None:
+                  corrected_note: str | None, today: date,
+                  statuses: list[str]) -> None:
     jd = result["judge_date"]
     print(f"== {name} (judge date {jd.isoformat()}) ==")
     if today < jd:
         print(f"PREVIEW, not the judgment (judged on the first run on or after "
               f"{jd.isoformat()})")
     corr_metrics = _metrics(corrected[name]) if name in corrected else None
-    for i, line in enumerate(result["lines"], 1):
-        print(f"{i}. {_line_text(line, corrected, corr_metrics)}")
+    for i, (line, status) in enumerate(zip(result["lines"], statuses), 1):
+        print(f"{i}. {_line_text(line, status, corrected, corr_metrics)}")
 
     m = result["metrics"]
     frozen = (f"cum {_pct(m['cum'])}, maxdd {_pct(m['maxdd'])}, "
@@ -372,7 +433,16 @@ def _print_record(name: str, result: dict, info: dict, corrected: dict,
         if missing is not None:
             print(f"info: {missing} date(s) in [run.start, last returns.csv date] "
                   f"missing from returns.csv")
-    print(f"record: {'PASS' if result['pass'] else 'FAIL'}")
+        if not detail["from_bars"]:
+            print("candidate dates from pos files (no price cache): "
+                  "a bar skipped by every symbol would be missed")
+    if "FAILED (locked)" in statuses:
+        record_status = "FAILED (locked)"
+    elif result["pass"]:
+        record_status = "PASS"
+    else:
+        record_status = "SHORT" if today < jd else "FAIL"
+    print(f"record: {record_status}")
     print()
 
 
@@ -483,7 +553,8 @@ def main(argv=None) -> int:
 
     for name in [n for n in infos if n in AGENT_RECORDS]:
         infos[name]["excluded"] = _excluded_detail(
-            infos[name]["dir"], infos[name]["run"], infos[name]["series"])
+            infos[name]["dir"], infos[name]["run"], infos[name]["series"],
+            state=state)
 
     series = {name: info["series"] for name, info in infos.items()}
     excluded = {name: (info["excluded"]["num"], info["excluded"]["den"])
@@ -495,10 +566,20 @@ def main(argv=None) -> int:
     except Exception as exc:  # report must not die on the info-only figures
         corrected, corrected_note = {}, f"unavailable ({exc})"
 
+    statuses = {}
+    for name, result in results.items():
+        statuses[name] = []
+        for line in result["lines"]:
+            status, reason = _line_status(name, line, result["judge_date"],
+                                          today, infos[name])
+            statuses[name].append(status)
+            if reason:
+                print(f"{name} can no longer pass: {reason}")
+
     for name in RECORDS:
         if name in results:
             _print_record(name, results[name], infos[name], corrected,
-                          corrected_note, today)
+                          corrected_note, today, statuses[name])
     _print_overall(results, today)
     _caveats()
     return 0

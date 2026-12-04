@@ -215,3 +215,107 @@ def test_overall_rule_consequence_without_agent(capsys):
                                            "lines": [], "metrics": {}}}
         verdict._print_overall(results, jd)
         assert needle in capsys.readouterr().out
+
+
+def test_drawdown_locks_only_in_preview(tmp_path, capsys):
+    name = "mean_reversion_real"
+    d = _write_record(tmp_path, name, "mean_reversion")
+    pd.DataFrame({"date": ["2026-07-01", "2026-07-02"],
+                  "net": [0.0, -0.04]}).to_csv(d / "returns.csv", index=False)
+    args = ["--state", str(tmp_path), "--today"]
+
+    assert verdict.main(args + ["2026-07-03"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == (f"{name} can no longer pass: it fell 4.00% from its peak "
+                      "on 2026-07-02, beyond the 3% limit.")
+    block = _block(out, name)
+    assert "2. cumulative net return: -4.00% > 0 -> SHORT" in block
+    assert "4. max drawdown: -4.00% >= -3.00% -> FAILED (locked)" in block
+    assert "record: FAILED (locked)" in block
+
+    assert verdict.main(args + ["2027-02-02"]) == 0
+    out = capsys.readouterr().out
+    assert "4. max drawdown: -4.00% >= -3.00% -> FAIL\n" in out
+    assert "record: FAIL\n" in out
+    assert "FAILED (locked)" not in out
+    assert "can no longer pass" not in out
+    assert "PREVIEW" not in out
+
+
+def test_scored_days_lock_when_too_few_weekdays_remain(tmp_path, capsys):
+    name = "mean_reversion_real"
+    d = _write_record(tmp_path, name, "mean_reversion")
+    for last, today, status in [("2027-01-25", "2027-01-26", "FAILED (locked)"),
+                                ("2026-08-01", "2026-08-02", "SHORT")]:
+        dates = pd.date_range(end=last, periods=10)
+        pd.DataFrame({"date": dates, "net": 0.001}).to_csv(d / "returns.csv",
+                                                         index=False)
+        assert verdict.main(["--state", str(tmp_path), "--today", today]) == 0
+        out = capsys.readouterr().out.splitlines()
+        block = _block(out, name)
+        assert f"1. scored days: 10 >= 110 -> {status}" in block
+        assert f"record: {status}" in block
+        if status == "FAILED (locked)":
+            assert out[0] == (f"{name} can no longer pass: it has 10 scored days "
+                              "and at most 6 sessions left before 2027-02-02, "
+                              "short of 110.")
+        else:
+            assert out[0] == block[0]
+
+
+def _write_bars(base, symbol, dates):
+    data = base / "data"
+    data.mkdir(exist_ok=True)
+    pd.DataFrame({"date": dates, "open": 100, "high": 100, "low": 100,
+                  "close": 100, "volume": 1000}).to_csv(data / f"{symbol}.csv",
+                                                       index=False)
+
+
+def test_excluded_counts_date_skipped_by_every_symbol(tmp_path, capsys):
+    d = _write_record(tmp_path, "agent", "agent", n=6)
+    run = json.loads((d / "run.json").read_text())
+    run["symbols"] = ["AAA", "BBB"]
+    (d / "run.json").write_text(json.dumps(run))
+    dates = pd.bdate_range("2026-07-01", periods=6)
+    for symbol in run["symbols"]:
+        _write_bars(tmp_path, symbol, dates)
+        pd.DataFrame({"date": dates.delete(2), "pos": 0.0, "status": "ok"}) \
+            .to_csv(d / f"pos_{symbol}.csv", index=False)
+
+    assert verdict.main(["--state", str(tmp_path), "--today", "2026-07-10"]) == 0
+    out = capsys.readouterr().out
+    assert "3. excluded for failed decisions: 2 / 6 candidate days = 33.33% < 10% -> SHORT" in out
+    assert f"excluded dates: {dates[2].date()}, {dates[3].date()}\n" in out
+    assert "candidate dates from pos files" not in out
+
+
+def test_excluded_uses_each_symbols_own_bar_successor(tmp_path, capsys):
+    d = _write_record(tmp_path, "agent", "agent", n=6)
+    run = json.loads((d / "run.json").read_text())
+    run["symbols"] = ["AAA", "BBB"]
+    (d / "run.json").write_text(json.dumps(run))
+    dates = pd.bdate_range("2026-07-01", periods=6)
+    _write_bars(tmp_path, "AAA", dates)
+    _write_bars(tmp_path, "BBB", dates.delete(3))
+    pd.DataFrame({"date": dates.delete([2, 3]), "pos": 0.0, "status": "ok"}) \
+        .to_csv(d / "pos_BBB.csv", index=False)
+
+    assert verdict.main(["--state", str(tmp_path), "--today", "2026-07-10"]) == 0
+    out = capsys.readouterr().out
+    assert f"excluded dates: {dates[2].date()}, {dates[4].date()}\n" in out
+
+
+def test_excluded_locks_at_ten_percent_of_maximum_candidates(tmp_path, capsys):
+    d = _write_record(tmp_path, "agent", "agent")
+    dates = pd.bdate_range(end="2027-02-01", periods=9)
+    pd.DataFrame({"date": dates, "pos": 0.0, "status": ["legacy"] + ["ok"] * 8}) \
+        .to_csv(d / "pos_AAA.csv", index=False)
+
+    assert verdict.main(["--state", str(tmp_path), "--today", "2027-02-01"]) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == (
+        "agent can no longer pass: 1 excluded days already reach 10% of the "
+        "most candidate days possible by 2027-02-02 (10).")
+    assert "3. excluded for failed decisions: 1 / 9 candidate days = 11.11% < 10% -> FAILED (locked)" in out
+    assert ("candidate dates from pos files (no price cache): a bar skipped "
+            "by every symbol would be missed") in out
