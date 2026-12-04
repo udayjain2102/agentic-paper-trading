@@ -20,6 +20,15 @@ Rules:
 Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` →
 `judged` → `live` (guarded, small money) or `retired`.
 
+## Direction
+
+- 2026-12-04 · owner · option A, verdict only. No new builds or forward records
+  after 2026-12-04; only maintenance of the daily run. The answer comes from
+  the existing judgments: 2027-02-02 (`mean_reversion_real`, `agent`) and
+  2027-03-02 (`agent_ctx`). If `mean_reversion_real` passes, small capped real
+  money goes through the live bridge (PR #74). If all fail, write it up and
+  close. `earnings_8k_drift` is kept as a future update.
+
 ## Active
 
 ### mean_reversion_real — forward record
@@ -36,8 +45,9 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
   - 2026-12-04 · `backtest.net_returns(fill="next_open")` books no
     close-to-next-open gap on the exit leg of a position change. Measured
     read-only on the frozen series: cum return +0.95% recorded vs +1.49% with
-    the gap booked. Codex ruling: keep the frozen series as scored and publish
-    the corrected figure alongside it at judgment.
+    the gap booked. Codex ruling (owner's meeting chat, 2026-12-04, owner
+    present): preserve the frozen series and publish the corrected figure
+    alongside it at judgment.
 - Log:
   - 2026-07-21 · forward record started (7bp, next-open fills)
   - 2026-09-03 · bar written down
@@ -62,8 +72,9 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
   - 2026-12-04 · `backtest.net_returns(fill="next_open")` books no
     close-to-next-open gap on the exit leg of a position change. Measured
     read-only on the frozen series: cum return -7.91% recorded vs -8.69% with
-    the gap booked. Codex ruling: keep the frozen series as scored and publish
-    the corrected figure alongside it at judgment.
+    the gap booked. Codex ruling (owner's meeting chat, 2026-12-04, owner
+    present): preserve the frozen series and publish the corrected figure
+    alongside it at judgment.
 - Log:
   - 2026-07-24 · forward record started
   - 2026-09-03 · bar written down; first model switch
@@ -86,8 +97,9 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
   - 2026-12-04 · `backtest.net_returns(fill="next_open")` books no
     close-to-next-open gap on the exit leg of a position change. Measured
     read-only on the frozen series: cum return -3.10% recorded vs -4.20% with
-    the gap booked. Codex ruling: keep the frozen series as scored and publish
-    the corrected figure alongside it at judgment.
+    the gap booked. Codex ruling (owner's meeting chat, 2026-12-04, owner
+    present): preserve the frozen series and publish the corrected figure
+    alongside it at judgment.
 - Log:
   - 2026-09-03 · first scored day on `paper-state` (README says started 2026-09-04)
 
@@ -124,7 +136,7 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
     the rerun on the full filings cache (running in another session). Hold-out
     stays sealed.
 
-### earnings_8k_drift — bar frozen (gate 1 passed), forward only, not built
+### earnings_8k_drift — parked, future update (owner 2026-12-04); bar frozen, not built
 
 - Bar: `docs/superpowers/specs/2026-12-03-earnings-8k-drift-design.md`, frozen
   2026-12-04. Objections and responses are in
@@ -155,6 +167,10 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
   - 2026-12-04 · owner deferred the chain-B build approval until the
     stock-split check on the existing forward records reports. No build before
     then; the 18-month clock starts only when the owner starts the record.
+  - 2026-12-04 · stock-split check on the existing forward records: no judged
+    record affected beyond the known HON July bound (see `agent`).
+  - 2026-12-04 · owner chose option A (verdict only) → parked as a future
+    update. Bar stays frozen as of gate 1 round 10; no build, no record started.
 
 ### mean_reversion — forward record, continuity only (not judged)
 
