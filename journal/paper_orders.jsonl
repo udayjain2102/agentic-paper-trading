@@ -1242,3 +1242,12 @@
 {"event": "order_rejected", "notional_usd": 250.0, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "PEP", "ts": "2026-12-04T05:01:41.628929+00:00"}
 {"broker_order_id": "mock-4", "event": "order_placed", "notional_usd": 245.57752141665392, "side": "sell", "status": "filled", "symbol": "PFE", "ts": "2026-12-04T05:01:41.628964+00:00"}
 {"event": "paper_run_end", "n_accepted": 4, "n_orders": 12, "ts": "2026-12-04T05:01:41.629401+00:00"}
+{"broker_order_id": "mock-1", "event": "order_placed", "notional_usd": 250.0, "side": "buy", "status": "filled", "symbol": "ADBE", "ts": "2026-12-04T20:52:42.064984+00:00"}
+{"broker_order_id": "mock-2", "event": "order_placed", "notional_usd": 250.0, "side": "buy", "status": "filled", "symbol": "BAC", "ts": "2026-12-04T20:52:42.065123+00:00"}
+{"event": "order_rejected", "notional_usd": 250.0, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "JNJ", "ts": "2026-12-04T20:52:42.065192+00:00"}
+{"event": "order_rejected", "notional_usd": 250.0, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "KO", "ts": "2026-12-04T20:52:42.065247+00:00"}
+{"event": "order_rejected", "notional_usd": 250.0, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "MDT", "ts": "2026-12-04T20:52:42.065297+00:00"}
+{"event": "order_rejected", "notional_usd": 250.0, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "MSFT", "ts": "2026-12-04T20:52:42.065345+00:00"}
+{"event": "order_rejected", "notional_usd": 250.0, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "NOW", "ts": "2026-12-04T20:52:42.065390+00:00"}
+{"event": "order_rejected", "notional_usd": 250.0, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "PEP", "ts": "2026-12-04T20:52:42.065434+00:00"}
+{"event": "paper_run_end", "n_accepted": 2, "n_orders": 8, "ts": "2026-12-04T20:52:42.065813+00:00"}

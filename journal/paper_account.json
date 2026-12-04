@@ -1,5 +1,5 @@
 {
-  "cash_usd": 4625.091813133334,
+  "cash_usd": 4125.091813133334,
   "date": "2026-12-04",
   "positions": {
     "ABBV": {
@@ -9,6 +9,14 @@
     "ABT": {
       "cost_basis_usd": 250.0,
       "shares": 2.448340010828047
+    },
+    "ADBE": {
+      "cost_basis_usd": 250.0,
+      "shares": 1.1477893705625093
+    },
+    "BAC": {
+      "cost_basis_usd": 250.0,
+      "shares": 5.2642659752390895
     }
   },
   "realized_pnl_today_usd": -27.919672890649025
