@@ -191,6 +191,22 @@ def test_excluded_detail_counts_cap_skipped_dates(tmp_path):
     assert detail["dates"] == [idx[4], idx[5]]
 
 
+def test_excluded_detail_counts_dates_after_symbol_last_pos(tmp_path):
+    d = tmp_path / "journal" / "forward" / "agent"
+    d.mkdir(parents=True)
+    idx = pd.bdate_range("2026-07-01", periods=5)
+    dates = idx.strftime("%Y-%m-%d")
+    pd.DataFrame({"date": dates, "pos": [0.0] * 5,
+                  "status": ["ok"] * 5}).to_csv(d / "pos_AAA.csv", index=False)
+    pd.DataFrame({"date": dates[:4], "pos": [0.0] * 4,
+                  "status": ["ok"] * 4}).to_csv(d / "pos_BBB.csv", index=False)
+    (d / "decisions.jsonl").write_text("")
+    returns = pd.Series(0.001, index=idx)
+    detail = verdict._excluded_detail(d, {"start": "2026-07-01"}, returns)
+    assert detail["num"] == 1
+    assert detail["dates"] == [idx[4]]
+
+
 def test_overall_rule_consequence_without_agent(capsys):
     jd = verdict.JUDGE_DATES["mean_reversion_real"]
     for passed, needle in [(False, "no evidence of edge"),

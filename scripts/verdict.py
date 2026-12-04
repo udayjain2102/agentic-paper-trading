@@ -189,7 +189,7 @@ def _excluded_detail(record_dir: Path, run: dict, returns: pd.Series) -> dict:
         # so a candidate date inside this symbol's pos range but absent from
         # its index was skipped; its successor is held out too.
         pos_dates = set(idx)
-        lo, hi = idx.min(), idx.max()
+        lo, hi = idx.min(), last_pos
         skipped = [d for d in sorted_candidates
                    if lo <= d <= hi and d not in pos_dates]
         excluded |= set(skipped)
