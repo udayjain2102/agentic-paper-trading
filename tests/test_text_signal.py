@@ -86,6 +86,171 @@ def test_split_respects_label_end():
     assert list(ts.split(df, "validation").index) == ["val"]
 
 
+def _bar_frame(seed: int = 7, n: int = 2400):
+    """Labels = strong per-symbol mean + within-symbol signal w.
+    Returns df plus the two score series the tightened bar compares:
+    text scores carry a weak symbol tilt plus w; symbol-only scores are the
+    per-symbol mean itself."""
+    rng = np.random.default_rng(seed)
+    sym_eff = {"A": 3.0, "B": 1.8, "C": 0.6, "D": -0.6, "E": -1.8, "F": -3.0}
+    sym = rng.choice(list(sym_eff), n)
+    w = rng.normal(0, 1, n)
+    eps = rng.normal(0, 0.3, n)
+    se = np.array([sym_eff[s] for s in sym])
+    df = pd.DataFrame({
+        "symbol": sym,
+        "label": 3 * se + 2 * w + eps,
+        "entry": pd.Timestamp("2022-01-03")
+        + pd.to_timedelta(rng.integers(0, 300, n), "D"),
+        "accession": [f"a{i}" for i in range(n)]})
+    scores = pd.Series(0.3 * se + w, index=df.index)
+    sym_scores = pd.Series(se, index=df.index)
+    return df, scores, sym_scores
+
+
+def _demean(scores: pd.Series, df: pd.DataFrame) -> pd.Series:
+    """The retired weak-rule transform, inlined so the fixture stays checked
+    even though ts.demean_within is gone."""
+    s = scores.reindex(df.index)
+    return s - s.groupby(df["symbol"]).transform("mean")
+
+
+def test_tightened_bar_weak_rule_passes_new_rule_fails():
+    df, scores, sym_scores = _bar_frame()
+    # The 97a85c36 weak rule PASSES: pooled bar and demeaned-scores bar.
+    assert ts.pass_bar(scores, df, n_boot=200)["passed"]
+    assert ts.pass_bar(_demean(scores, df), df, n_boot=200)["passed"]
+    # The tightened bar FAILS: the symbol-only baseline is at least as good,
+    # so dIC <= 0.
+    tight = ts.tightened_bar(scores, sym_scores, df, n_boot=200)
+    assert not tight["passed"]
+    assert tight["d_ic"] <= 0
+
+
+def _passing_tightened():
+    """The all-four-lines-pass fixture: returns (df, scores, sym_scores)."""
+    df, _, sym_scores = _bar_frame()
+    rng = np.random.default_rng(11)
+    se = sym_scores.to_numpy()
+    w = rng.normal(0, 1, len(df))
+    df = df.copy()
+    df["label"] = 0.5 * se + 3 * w + rng.normal(0, 0.2, len(df))
+    # Text scores: the within-symbol signal plus a weak symbol tilt -- they
+    # must beat the symbol-only baseline on pooled IC.
+    scores = pd.Series(0.2 * se + 2 * w, index=df.index)
+    return df, scores, sym_scores
+
+
+def test_tightened_bar_all_four_lines_pass():
+    df, scores, sym_scores = _passing_tightened()
+    tight = ts.tightened_bar(scores, sym_scores, df, n_boot=200)
+    assert tight["ic_lo"] > 0 and tight["tercile_spread"] > 0
+    assert tight["within_lo"] > 0
+    assert tight["d_ic"] > 0 and tight["d_ic_lo"] > 0
+    assert tight["passed"]
+
+
+def test_tightened_bar_nan_sym_score_fails():
+    df, scores, sym_scores = _passing_tightened()
+    sym_scores = sym_scores.copy()
+    sym_scores.iloc[0] = np.nan
+    tight = ts.tightened_bar(scores, sym_scores, df, n_boot=200)
+    assert not tight["passed"]
+    assert "non-finite" in tight["note"]
+
+
+def test_tightened_bar_nan_entry_fails():
+    df, scores, sym_scores = _passing_tightened()
+    df = df.copy()
+    df.loc[df.index[0], "entry"] = pd.NaT
+    tight = ts.tightened_bar(scores, sym_scores, df, n_boot=200)
+    assert not tight["passed"]
+    assert "non-finite" in tight["note"]
+
+
+def test_tightened_bar_within_line_alone_fails(monkeypatch):
+    df, scores, sym_scores = _passing_tightened()
+    monkeypatch.setattr(ts, "_within_ic", lambda *a: -0.1)
+    tight = ts.tightened_bar(scores, sym_scores, df, n_boot=200)
+    assert tight["ic_lo"] > 0 and tight["tercile_spread"] > 0
+    assert tight["within_lo"] <= 0
+    assert tight["d_ic"] > 0 and tight["d_ic_lo"] > 0
+    assert not tight["passed"]
+
+
+def test_tightened_bar_dic_line_alone_fails():
+    df, scores, _ = _passing_tightened()
+    # Symbol-only scores equal the labels: pooled IC(sym) = 1, so
+    # dIC = IC(text) - 1 < 0 while every other line still passes.
+    sym_scores = df["label"].copy()
+    tight = ts.tightened_bar(scores, sym_scores, df, n_boot=200)
+    assert tight["ic_lo"] > 0 and tight["tercile_spread"] > 0
+    assert tight["within_lo"] > 0
+    assert tight["d_ic"] <= 0 and tight["d_ic_lo"] <= 0
+    assert not tight["passed"]
+
+
+def test_tightened_bar_dic_ci_fails_while_point_passes(monkeypatch):
+    # Isolates the `d_ic_lo > 0` conjunct: point dIC stays positive but the
+    # bootstrap CI lower bound does not. _ic call order: pass_bar point +
+    # n_boot draws, then tightened_bar's two point calls, then n_boot pairs
+    # (text first, symbol-only second).
+    df, scores, sym_scores = _passing_tightened()
+    n_boot = 200
+    real_ic = ts._ic
+    calls = {"n": 0}
+
+    def fake_ic(a, b):
+        i = calls["n"]
+        calls["n"] += 1
+        first_boot = n_boot + 3  # index of the first tightened_bar draw
+        if i >= first_boot and (i - first_boot) % 2 == 1:
+            return real_ic(a, b) + 1.0  # symbol-only side of each pair
+        return real_ic(a, b)
+
+    monkeypatch.setattr(ts, "_ic", fake_ic)
+    tight = ts.tightened_bar(scores, sym_scores, df, n_boot=n_boot)
+    assert calls["n"] == 3 * n_boot + 3
+    assert tight["ic_lo"] > 0 and tight["tercile_spread"] > 0
+    assert tight["within_lo"] > 0
+    assert tight["d_ic"] > 0 and tight["d_ic_lo"] <= 0
+    assert not tight["passed"]
+
+
+def test_tightened_bar_dic_point_fails_while_ci_passes(monkeypatch):
+    # Isolates the `d_ic > 0` conjunct: bootstrap CI stays above 0 but the
+    # point estimate does not. The point estimate is _ic(s, y) - _ic(ss, y),
+    # the first two _ic calls tightened_bar makes after pass_bar's.
+    df, scores, sym_scores = _passing_tightened()
+    n_boot = 200
+    real_ic = ts._ic
+    calls = {"n": 0}
+
+    def fake_ic(a, b):
+        i = calls["n"]
+        calls["n"] += 1
+        if i == n_boot + 1:  # tightened_bar's _ic(s, y) point estimate
+            return real_ic(a, b) - 5.0
+        return real_ic(a, b)
+
+    monkeypatch.setattr(ts, "_ic", fake_ic)
+    tight = ts.tightened_bar(scores, sym_scores, df, n_boot=n_boot)
+    assert calls["n"] == 3 * n_boot + 3
+    assert tight["ic_lo"] > 0 and tight["tercile_spread"] > 0
+    assert tight["within_lo"] > 0
+    assert tight["d_ic"] <= 0 and tight["d_ic_lo"] > 0
+    assert not tight["passed"]
+
+
+def test_tightened_bar_constant_scores_fail():
+    df, _, sym_scores = _bar_frame(n=600)
+    const = pd.Series(0.5, index=df.index)
+    tight = ts.tightened_bar(const, sym_scores, df, n_boot=20)
+    assert not tight["passed"]
+    assert np.isnan(tight["within_ic"]) and np.isnan(tight["d_ic"])
+    assert "constant" in tight["note"]
+
+
 def test_pass_bar_perfect_and_null():
     rng = np.random.default_rng(0)
     n = 2000

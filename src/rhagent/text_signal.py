@@ -178,3 +178,81 @@ def pass_bar(scores: pd.Series, df: pd.DataFrame, n_boot: int = 2000,
     return {"ic": ic, "ic_lo": lo, "ic_hi": hi, "tercile_spread": spread,
             "n": n, "passed": bool(np.isfinite(lo) and lo > 0 and spread > 0),
             "note": ""}
+
+
+def _pearson(a: np.ndarray, b: np.ndarray) -> float:
+    if a.std() == 0 or b.std() == 0:
+        return np.nan
+    return float(np.corrcoef(a, b)[0, 1])
+
+
+def _within_centre(v: np.ndarray, groups: np.ndarray) -> np.ndarray:
+    """Rank v within each group (average ties), then subtract the group's mean
+    rank -- pooled centred ranks for the within-symbol IC."""
+    r = pd.Series(v).groupby(groups).rank(method="average").to_numpy()
+    return r - pd.Series(r).groupby(groups).transform("mean").to_numpy()
+
+
+def _within_ic(s: np.ndarray, y: np.ndarray, syms: np.ndarray) -> float:
+    return _pearson(_within_centre(s, syms), _within_centre(y, syms))
+
+
+def tightened_bar(scores: pd.Series, sym_scores: pd.Series, df: pd.DataFrame,
+                  n_boot: int = 2000, seed: int = 0) -> dict:
+    """The four-line Stage B bar (owner ruling 2026-12-04):
+
+    1. pooled rank IC bootstrap CI lower bound > 0      (pass_bar ic_lo)
+    2. net tercile spread > 0                          (pass_bar)
+    3. within-symbol IC CI lower bound > 0             (ranks centred per symbol)
+    4. dIC = pooled IC(text) - pooled IC(symbol-only) > 0 AND its CI lo > 0,
+       on the identical rows, paired month-block bootstrap.
+
+    Lines 3-4 bootstrap whole calendar months by `entry`, recomputing ranks
+    inside each draw with fitted scores held fixed. Any non-finite statistic
+    or bound is a FAIL."""
+    base = pass_bar(scores, df, n_boot=n_boot, seed=seed)
+    out = {"ic": base["ic"], "ic_lo": base["ic_lo"], "ic_hi": base["ic_hi"],
+           "tercile_spread": base["tercile_spread"],
+           "within_ic": np.nan, "within_lo": np.nan, "within_hi": np.nan,
+           "d_ic": np.nan, "d_ic_lo": np.nan, "d_ic_hi": np.nan,
+           "n": base["n"], "passed": False, "note": base["note"]}
+    if base["note"] or not np.isfinite(base["ic"]):
+        return out
+
+    s = scores.reindex(df.index).to_numpy(float)
+    ss = sym_scores.reindex(df.index).to_numpy(float)
+    y = df["label"].to_numpy(float)
+    syms = df["symbol"].to_numpy()
+    entry = pd.to_datetime(df["entry"])
+    if (not np.isfinite(s).all() or not np.isfinite(ss).all()
+            or not np.isfinite(y).all() or entry.isna().any()):
+        # _ic drops NaN pairs per score vector, so dIC could compare
+        # different rows; a NaN entry is in point estimates but missing
+        # from every bootstrap draw. Fail closed instead.
+        out["note"] = ("non-finite or missing scores, symbol-only scores, "
+                       "labels or entry dates on the evaluation rows")
+        return out
+    months = entry.dt.to_period("M")
+    groups = [np.flatnonzero(months == m) for m in pd.unique(months)]
+
+    out["within_ic"] = _within_ic(s, y, syms)
+    out["d_ic"] = _ic(s, y) - _ic(ss, y)
+
+    rng = np.random.default_rng(seed)
+    w_boot, d_boot = [], []
+    for _ in range(n_boot):
+        take = np.concatenate(
+            [groups[j] for j in rng.integers(0, len(groups), len(groups))])
+        w_boot.append(_within_ic(s[take], y[take], syms[take]))
+        d_boot.append(_ic(s[take], y[take]) - _ic(ss[take], y[take]))
+    out["within_lo"], out["within_hi"] = (
+        float(x) for x in np.percentile(w_boot, [2.5, 97.5]))
+    out["d_ic_lo"], out["d_ic_hi"] = (
+        float(x) for x in np.percentile(d_boot, [2.5, 97.5]))
+
+    out["passed"] = bool(
+        base["passed"]
+        and np.isfinite(out["within_lo"]) and out["within_lo"] > 0
+        and np.isfinite(out["d_ic"]) and out["d_ic"] > 0
+        and np.isfinite(out["d_ic_lo"]) and out["d_ic_lo"] > 0)
+    return out
