@@ -1,17 +1,23 @@
 # Earnings 8-K drift — design and pass bar
 
-Date: 2026-12-03. Status: **draft bar, not picked.** Proposed by Codex
-2026-12-03; bar drafted by Claude (rnd-team step 1). Not on `docs/ideas.md`.
+Date: 2026-12-03. Status: **draft bar v2, not picked.** Proposed by Codex
+2026-12-03; bar drafted by Claude (rnd-team step 1), revised after Codex gate
+1 (FAIL on v1; objections and responses in `.agents/tasks/rnd-new-bars.md`).
+Not on `docs/ideas.md`.
 
 ## Hypothesis
 
-After a large cap reports earnings, its price keeps moving in the direction
-of the first-day reaction for some weeks (post-earnings announcement drift).
-We have no consensus estimates, so the surprise is proxied by the
-**announcement reaction**: the stock's return net of SPY across the first
-session close after the earnings 8-K is public. The hypothesis: **holding
-names after a positive reaction, for 20 trading days from the next open,
-beats holding every earnings name over the same windows, after cost.**
+After a large cap files its earnings 8-K, its price keeps moving for some
+weeks in the direction of the reaction around the filing (post-earnings
+drift). We have no consensus estimates and no press-release timestamps, so
+the surprise is proxied by the **stock's market-adjusted reaction over the
+two sessions ending at the first close after the 8-K is public**. The claim is
+narrowed to **post-filing drift on a frozen basket of 64 large caps**, not a
+general US large-cap claim.
+
+Hypothesis: **holding a name for 20 sessions after a positive reaction beats
+holding every reporting name over the same windows, after cost, and beats a
+beta-matched control.**
 
 Prior, stated before any data: the literature finds the drift has shrunk to
 near zero in large, liquid US stocks since the 2000s (e.g. Chordia et al.
@@ -20,111 +26,138 @@ near zero in large, liquid US stocks since the 2000s (e.g. Chordia et al.
 ## Events (fixed now)
 
 - Source: SEC EDGAR 8-Ks for the 64 non-SPY names, fetched by CIK.
-  `src/rhagent/edgar.py` on branch `text-signal-model` is reference only; the
-  build may import from it once that branch is merged, or copy the fetch.
-- Earnings event: an 8-K whose `items` include `2.02`. If one symbol has
-  several 2.02 filings within 10 trading days, only the first counts.
-- Timestamp: EDGAR `acceptanceDateTime`, read as America/New_York wall time
-  (the `text_signal` convention, `ACCEPTED_TZ`).
-- **Event day d0** = the first trading session whose 16:00 close is strictly
-  after acceptance. (Accepted 07:00 or 09:45 → that day; accepted 16:05 →
-  next session.) Using the session close rather than the open avoids the trap
-  where a pre-market press release is followed by an 8-K accepted after 09:30:
-  the reaction happened that day, and an open-based rule would skip it.
-- Reaction: `R = close_i(d0)/close_i(d0−1) − close_SPY(d0)/close_SPY(d0−1)`.
-  Known at d0's close.
-- Holding window: open of d0+1 through close of d0+20 (20 sessions). Entry is
-  always at least one full session after acceptance.
+  `src/rhagent/edgar.py` (branch `text-signal-model`) is reference only.
+- Earnings event: an 8-K whose `items` include `2.02`. If a symbol has
+  several 2.02 filings within 10 sessions, only the first counts. 8-Ks with an
+  empty `items` field are counted and reported, never guessed.
+- **Timestamp:** `acceptanceDateTime` is **UTC** (the trailing `Z` is real;
+  corrected on `text-signal-b` in `bc322ee7`, pinned on AAPL
+  0000320193-24-000120; the `text-signal-model` branch still has the old
+  New-York reading). Parse the offset and convert to America/New_York.
+- **Event day d0** = the first NYSE session whose actual close (16:00, or
+  13:00 on early-close days) is strictly after acceptance.
+- **Reaction** (beta-adjusted): `R = r_i(d0−2 close → d0 close) − β_i ×
+  r_SPY(same window)`, with β_i the OLS beta of daily returns over the 252
+  sessions ending d0−3. The two-session window covers a press release issued
+  up to one session before the 8-K (release Monday after close, 8-K Wednesday
+  morning). Known at d0's close.
+- **Holding window:** buy at the open of d0+1, sell at the open of d0+21 (20
+  full sessions held, overnight gaps included). Sessions counted on the NYSE
+  calendar, not on each ticker's bars.
 
 ## Sleeves (fixed now, no grid)
 
-- **Signal sleeve:** symbol i is held (1) on every day in an event window with
-  R > 0, else 0. Overlapping windows for a symbol are a union.
-- **Benchmark sleeve:** symbol i is held on every day in every event window,
-  regardless of R.
-- Both: binary 0/1 positions, `backtest.net_returns(..., cost_bps=7,
-  fill="next_open")`, basket = equal-weight mean over the 64 names (k/64
-  gross). Same days, same names, same cost path.
+- **Signal sleeve:** each event with R > 0 opens a position of 1/64 of NAV at
+  d0+1 open, closed at d0+21 open. Overlapping windows on one symbol extend
+  the hold (union).
+- **All-event sleeve:** same, for every event regardless of R.
+- **Beta-matched control:** the signal sleeve's positions, each paired with a
+  short SPY leg of β_i × the position (β as above), so the residual is the
+  stock-specific drift. Used for the event-level test below; it is an
+  analysis leg, not a tradeable claim.
+- Scoring: one holdings-and-cash replay per sleeve. Old holdings earn close →
+  next open, new holdings earn open → close; 7 bp per side on traded
+  notional; no rebalancing between entries and exits (weights drift).
+  `backtest.net_returns(fill="next_open")` is **not** used (it drops the
+  overnight gap on exits, gate 1). P&L dated by realisation session; drawdown
+  includes opening NAV.
+- Synthetic tests before any scored run: next-open entry; exit at the d0+21
+  open earning the overnight gap; both fees; an early-close day moving d0; a
+  UTC acceptance at 19:05Z (15:05 ET) staying on its own session; a missing
+  ticker bar not shifting the window.
 
 ## Pass bar
 
-**Universe.** Fixed 64 non-SPY names of `config.yaml`. Standing warning:
-today's large caps across the whole window, so figures are survivorship upper
-bounds; delisted names missing. Drift that exists only because these names
-went on to be winners is not separable here.
+**Universe.** The 64 non-SPY names at the lock date, as a named cohort.
+Standing warning: today's large caps over the whole history; delisted and
+acquired names are missing, and on an event spread the bias can go either way
+(an omitted −25% delisting in one sign group can flip the spread). Historical
+figures are survivor-conditional screening. Confirmation claims are about this
+cohort only; a name that leaves during confirmation is carried to its actual
+terminal proceeds.
 
-**Benchmark.** The benchmark sleeve above (isolates "drift follows the
-reaction sign" from "earnings windows earn a premium"). SPY over the same days
-is reported, not a criterion.
+**Primary metric (all three must hold).**
+1. Sharpe(signal sleeve) − Sharpe(all-event sleeve) on common realisation
+   dates; 95% two-sided CI from a paired circular block bootstrap (21-session
+   blocks, 2000 draws, seed 0, ≥ 10 blocks); CI lower bound > 0.
+2. Event level: mean 20-session **beta-adjusted** return (stock minus β ×
+   SPY, open d0+1 → open d0+21, net of 14 bp) for R > 0 events minus R < 0
+   events; 95% CI from a bootstrap that resamples **calendar weeks of d0**
+   with all their events and overlapping windows together (so adjacent-session
+   entries across a month boundary stay in one draw); lower bound > 0.
+3. Signal sleeve's own Sharpe 95% CI lower bound > 0 and cumulative net
+   return > 0 (an after-cost edge, not "less bad than the benchmark").
 
-**Primary metric.** Sharpe(signal) − Sharpe(benchmark) on common days, paired
-**moving-block bootstrap** (blocks of 21 trading days, 2000 draws, seed 0;
-the build adds a block option to `ledger.compare`). Pass requires **CI lower
-bound > 0**.
+Reported, not criteria: SPY over the same days; signal sleeve at 15 bp per
+side (a fail there is a Warning).
 
-**Secondary (must also hold).** Event-level: mean 20-day SPY-relative return
-net of 14 bp round trip for R > 0 events minus the same for R < 0 events,
-with a calendar-month block bootstrap CI (the `text_signal.pass_bar`
-convention), lower bound > 0. Signal sleeve cumulative net return > 0.
+**Costs.** 7 bp per side at the open, paper-scale notional (standing
+assumption, not validated against auction data here).
 
-**Costs.** 7 bp per side, next-open fills.
+**Multiplicity.** One rule, one horizon, one threshold (sign of R), one
+reaction window, declared here. Related on the same events: `text_signal`
+Stage B scores all 8-Ks (2.02 included) on 5-day labels relative to the
+equal-weight 65, and its harness selects among **8** validation fits. The
+"8-K events predict returns" family therefore holds up to 9 candidate rules
+on shared historical windows. Historical results here are screening only;
+confirmation is on post-lock events with one frozen rule, so its own 95%
+threshold stands.
 
-**Multiplicity.** One rule, one horizon, one threshold (sign of R), declared
-here. No horizon, threshold or item-code variants. Related tests already run:
-`text_signal` Stage B scores all 8-Ks (2.02 included) on 5-day SPY-free
-equal-weight-relative labels; this idea is a second test on the same events,
-so the cover report counts k = 2 for the "8-K events predict returns" family.
-
-**Splits.**
-- *Screen* (seen, see table): acceptance 2005-01-01 → 2021-12-31. One run.
-  Fails the primary → retired.
-- *Embargoed:* acceptance 2022-01-01 → 2025-05-31 is `text_signal`'s hold-out.
-  **Not touched by this idea until `text_signal` Stage B's hold-out has been
-  scored and its verdict written**, so no result here can inform that
-  session's locked setup. After that it is seen data and may be reported as a
-  second screen, never as confirmation.
-- *Confirmation:* acceptance 2025-06-01 onward with full 20-session windows
-  closing by the judge date, plus events after the pick date. Judge date fixed
-  at pick time; scored once, retrospectively from the caches, nothing on the
-  daily path.
-
-A label window may not cross a split boundary: an event belongs to the split
-containing d0+20; events whose window straddles a boundary are dropped.
+**Splits.** An event belongs to a split only if its acceptance time **and**
+its whole holding window (d0+1 open → d0+21 open) fall inside it; straddlers
+are dropped. Earlier bars may be used for β and reaction warm-up.
+- *Screen 1* (seen): acceptance 2005-01-01 → 2021-12-31. One run. Fails any
+  primary line → retired.
+- *Embargoed:* acceptance 2022-01-01 → 2025-05-31 (`text_signal`'s hold-out).
+  Not touched until Stage B's hold-out verdict is written. Afterwards it is
+  seen data and may be reported, never as confirmation.
+- *Screen 2* (prices seen, filings unscored): acceptance 2025-06-01 → lock
+  timestamp L. Reported, not confirmation: the locked mean-reversion preset
+  was selected on prices from 2025-06-02, and the forward records watch them.
+- *Confirmation:* events accepted after L (UTC, recorded in this file's
+  commit when picked), with full windows closed by the judge date J. J is
+  fixed at pick time as the first date giving **≥ 500 confirmation events**
+  (about two years). Scored once, retrospectively from caches; nothing on the
+  daily path. Fewer than 500 events at J → inconclusive.
 
 **Who has already seen each data window.**
 
 | Window | Seen by | Status for this idea |
 |---|---|---|
 | 8-K events 2005-01 → 2018-12 | `text_signal` Stage B training labels (5-day, all items) | seen, close kin |
-| 8-K events 2019-01 → 2021-12 | `text_signal` Stage B validation, **being run now** by another session | seen |
+| 8-K events 2019-01 → 2021-12 | `text_signal` Stage B validation, being run by another session | seen |
 | 8-K events 2022-01 → 2025-05 | reserved `text_signal` hold-out | **embargoed** |
-| 8-K events 2025-06 → today | nobody has scored filings here; the **prices** are seen (forward records, `trade_filter` since_selection, `trade_filter_split` ft15) | **unseen as an earnings test; only usable confirmation** |
-| Fixed 65 prices 1995–2026 | mean-reversion family, retired price model | seen, unrelated signal |
-| Events after the pick date | nobody | unseen |
+| 8-K events 2025-06 → L | filings unscored; prices seen (forward records, since_selection, ft15, preset selection) | screen 2 only |
+| Fixed 65 prices 1995–2026 | mean-reversion family, retired price model, momentum replay runs | seen, other signals |
+| Events after L | nobody | **only confirmation** |
 
-**Power, stated now.** About 64 names × 4 reports a year ≈ 250 events a year,
-≈ 125 per sign. Twenty-day SPY-relative returns of large caps have a
-per-event SD of roughly 6–8%. The R>0 − R<0 spread over one year then has SE
-≈ 7% × √(2/125) ≈ 0.9%, before clustering by season widens it. Confirmation
-from 2025-06 to a judge date ~2027-06 (~2 years, ~500 events) gives SE ≈ 0.6%:
-it detects a spread above ~1.2% per 20 days. Published large-cap drift is
-below that. **Underpowered for the effect the literature expects; adequate
-only for a large one.**
+**Power.** Draft arithmetic only. Per-event SD of 20-session beta-adjusted
+returns ≈ 7% (assumed). With 500 balanced independent events the spread's SE
+≈ 0.63%; an observed spread of ≈ 1.23% clears the bar, a true 1.2% passes
+about half the time, and 80% power needs a true spread ≈ 1.75% per 20
+sessions — before season clustering and the two other primary lines, which
+lower joint power further. Published large-cap drift is below that. **Even
+at 500 events this is a pilot sized for a large effect only.**
 
-**Data preconditions (build checks before any scored run).**
-- `ACCEPTED_TZ` was set from one known filing. Before scoring, check it on at
-  least 20 earnings 8-Ks spread across 2005–2025 (pre- and post-EDGAR changes)
-  against the press-release time, and record the check.
-- `items` must be populated for every 8-K kept; filings with an empty `items`
-  field are counted and reported, not guessed.
-- Price vs total return: dividends over a 20-day window are small but not zero
-  and the ex-date can fall inside the window. Record which the pinned price
-  pull is; use the same series for both sleeves.
-- `SEC_USER_AGENT` comes from the environment; no personal details in code.
+**Data preconditions (build checks and records before any scored run).**
+- Timestamps: verify the UTC reading on ≥ 20 earnings 8-Ks across 2005–2025
+  and both DST regimes, against the EX-99.1 dateline or release time; record
+  the share of filings accepted more than one session after the release (the
+  two-session reaction window misses those).
+- Total return for stock and SPY (dividends credited on ex-date).
+- `SEC_USER_AGENT` from the environment; no personal details in code.
+
+## Note for the `text_signal` owner (not this idea's to fix)
+
+Gate 1 reported that Stage B's hold-out builds labels before applying its end
+date filter, so a filing accepted 2025-05-30 after the close can enter the
+printed count with a label in June. Relayed via the tracker, not changed here.
 
 ## Warnings that travel
 
-- 2026-12-03 · fixed 65 = survivorship upper bound; delisted names missing.
-- 2026-12-03 · acceptance timezone assumed from one filing until checked.
+- 2026-12-03 · fixed cohort = survivorship-conditional; delisted names missing.
+- 2026-12-03 · no press-release timestamps; the reaction is anchored to the
+  8-K plus one prior session.
 - 2026-12-03 · events 2022-01 → 2025-05 embargoed for `text_signal`.
-- 2026-12-03 · literature prior is ≈ 0 drift in large caps.
+- 2026-12-03 · literature prior is ≈ 0 drift in large caps; confirmation sized
+  for a large effect only.
