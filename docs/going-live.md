@@ -30,12 +30,13 @@ on 2027-02-02. The agent never goes live unless README's ladder says so.
   Never topped up during the first phase.
 - **First live weeks** (`limits:` in `config.yaml`): `per_trade_max_usd` $50
   (default today: 250), `max_orders_per_run` 1 (default: 5).
-  `total_deployed_max_usd` (default: 2000) comes down to match this small phase
-  and never exceeds the $2,500 funded; exact figure: owner to confirm.
+  `total_deployed_max_usd` $100 (default: 2000), room for two $50 trades.
+  `swing_trade.py` splits this cap across every name held long and skips orders
+  under $5, so with more than 20 names long it would place no buys.
 - **Halt rule: live drifts from paper.** Halt if either happens:
   - cumulative live return trails the paper record over the same days by more
-    than 1 percentage point *(confirmed by the owner 2026-12-04; still open: the
-    basis, live return on deployed capital or on the whole $2,500)*;
+    than 1 percentage point, with live return measured on deployed capital, not on
+    the whole $2,500 *(confirmed by the owner 2026-12-04)*;
   - any fill is more than 0.5% worse than the price the paper record assumed,
     here the next open *(confirmed by the owner 2026-12-04)*.
 - **On halt:** stop orders, keep the paper record running, and judge again only
