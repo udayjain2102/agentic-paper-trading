@@ -331,7 +331,7 @@ class AgentEngine:
                 self._dead = reason
         return Decision(target=target, reason=f"agent: {reason}", status=status)
 
-    MAX_WORKERS = 8
+    MAX_WORKERS = 14
 
     def decide_all(self, symbols: list[str], histories: dict[str, pd.DataFrame],
                    current_pos: dict[str, float],
@@ -365,8 +365,8 @@ class AgentEngine:
         the next bar's current_pos) and stay sequential in forward.py's caller
         loop. Rate is bounded by _pace() at the client seam, not by MAX_WORKERS
         -- the pool size only has to be large enough to keep the paced rate
-        saturated at observed latency (18/min x ~21s median = ~6.3 calls in
-        flight; 8 leaves headroom for the 60s tail).
+        saturated at observed latency (18/min x ~48s median = ~14 calls in
+        flight); the pacer still enforces the endpoint rate limit.
 
         decide() swallows its own exceptions and returns status="failed", so no
         worker can raise and every symbol always gets a Decision.

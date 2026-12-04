@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from types import SimpleNamespace
 
 import pandas as pd
@@ -68,6 +69,21 @@ def test_decide_all_is_one_call_per_symbol_and_isolates_failures():
     out = AgentEngine(complete=boom).decide_all(syms, hists, cur)
     assert {s: d.target for s, d in out.items()} == cur
     assert all(d.status == "failed" for d in out.values())
+
+
+def test_decide_all_has_enough_workers_to_saturate_the_rate_limit():
+    barrier = threading.Barrier(9)
+    symbols = [f"S{i}" for i in range(9)]
+    histories = {s: _hist([10, 11, 12]) for s in symbols}
+    current_pos = {s: 0.0 for s in symbols}
+
+    def fake(_prompt):
+        barrier.wait(timeout=2)
+        return '{"target": 1, "reason": "ok"}'
+
+    out = AgentEngine(complete=fake).decide_all(symbols, histories, current_pos)
+
+    assert all(d.status == "ok" for d in out.values())
 
 
 def test_decide_all_one_bad_call_costs_one_symbol_not_the_bar():
