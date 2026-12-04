@@ -313,9 +313,77 @@ def test_excluded_locks_at_ten_percent_of_maximum_candidates(tmp_path, capsys):
 
     assert verdict.main(["--state", str(tmp_path), "--today", "2027-02-01"]) == 0
     out = capsys.readouterr().out
-    assert out.splitlines()[0] == (
+    assert (
         "agent can no longer pass: 1 excluded days already reach 10% of the "
-        "most candidate days possible by 2027-02-02 (10).")
+        "most candidate days possible by 2027-02-02 (10).") in out.splitlines()
     assert "3. excluded for failed decisions: 1 / 9 candidate days = 11.11% < 10% -> FAILED (locked)" in out
     assert ("candidate dates from pos files (no price cache): a bar skipped "
             "by every symbol would be missed") in out
+
+
+def test_excluded_lock_allows_failed_dates_to_retry_as_backlog_drains(tmp_path, capsys):
+    d = _write_record(tmp_path, "agent", "agent")
+    dates = pd.bdate_range(end="2027-02-01", periods=20)
+    pd.DataFrame({"date": dates, "pos": 0.0,
+                  "status": ["ok"] + ["failed"] * 6 + ["ok"] * 13}) \
+        .to_csv(d / "pos_AAA.csv", index=False)
+    _write_bars(tmp_path, "AAA", dates)
+
+    assert verdict.main(["--state", str(tmp_path), "--today", "2027-02-01"]) == 0
+    out = capsys.readouterr().out
+    assert "7 / 20 candidate days = 35.00% < 10% -> SHORT" in out
+
+
+def test_scored_days_lock_counts_recoverable_interior_gaps(tmp_path, capsys):
+    d = _write_record(tmp_path, "agent", "agent")
+    dates = pd.bdate_range(end="2027-02-01", periods=89)
+    pd.DataFrame({"date": dates.delete([1, 2]), "net": 0.001}) \
+        .to_csv(d / "returns.csv", index=False)
+    _write_bars(tmp_path, "AAA", dates)
+
+    for status, expected in [("failed", "SHORT"), ("legacy", "FAILED (locked)")]:
+        pd.DataFrame({"date": dates, "pos": 0.0,
+                      "status": ["ok", status] + ["ok"] * 87}) \
+            .to_csv(d / "pos_AAA.csv", index=False)
+        assert verdict.main(["--state", str(tmp_path), "--today", "2027-02-01"]) == 0
+        assert f"1. scored days: 87 >= 90 -> {expected}" in capsys.readouterr().out
+
+
+def test_preview_footer_withholds_unsettled_consequences(capsys):
+    rule = _series(0.002, 0.002, 120)
+    agent = rule * 0.5
+    ctx = rule * 0.75
+    results = verdict.judge(
+        {"mean_reversion_real": rule, "agent": agent, "agent_ctx": ctx},
+        {"agent": (0, 120), "agent_ctx": (0, 120)})
+
+    verdict._print_overall(results, pd.Timestamp("2027-02-01").date())
+    preview = capsys.readouterr().out
+    assert "outcome is not settled yet" in preview
+    assert "gets rung 4" not in preview
+    assert "becomes the new control" not in preview
+
+    verdict._print_overall(results, verdict.JUDGE_DATES["agent"])
+    mixed = capsys.readouterr().out
+    assert "rule gets rung 4" in mixed
+    assert "agent_ctx control outcome is not settled yet" in mixed
+    assert "becomes the new control" not in mixed
+
+    verdict._print_overall(results, verdict.JUDGE_DATES["agent_ctx"])
+    final = capsys.readouterr().out
+    assert "rule gets rung 4" in final
+    assert "becomes the new control" in final
+
+
+def test_preview_footer_reports_locked_rule_consequence(tmp_path, capsys):
+    rule = _write_record(tmp_path, "mean_reversion_real", "mean_reversion")
+    _write_record(tmp_path, "agent", "agent")
+    pd.DataFrame({"date": ["2026-07-01", "2026-07-02"],
+                  "net": [0.0, -0.04]}).to_csv(rule / "returns.csv", index=False)
+
+    assert verdict.main(["--state", str(tmp_path), "--today", "2026-07-03"]) == 0
+    footer = capsys.readouterr().out.split("== overall ==")[1]
+    footer = footer.split("== standing caveats ==")[0]
+    assert "rule FAIL -> no evidence of edge" in footer
+    assert "The agent outcome is not settled yet." in footer
+    assert "gets rung 4" not in footer

@@ -31,7 +31,9 @@ import yaml
 # src-layout: make the rhagent package importable when run as a script.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from rhagent.bar_lock import EXCLUDED_LIMIT, MAX_DRAWDOWN, locked  # noqa: E402
+from rhagent.bar_lock import (  # noqa: E402
+    EXCLUDED_LIMIT, MAX_DRAWDOWN, date_detail, locked, sessions_left,
+)
 from rhagent.evaluate_robust import bootstrap_sharpe_ci  # noqa: E402
 from rhagent.memory import archive_path, read_memory  # noqa: E402
 
@@ -176,75 +178,26 @@ def _shared(a: pd.Series, b: pd.Series) -> dict:
             "b": _cum(both["b"]) if len(both) else None}
 
 
-def _excluded_rate(eval_dir: Path) -> dict | None:
-    """Share of candidate days the forward scorer held out of the net series.
+def _record_dates(eval_dir: Path, stats: dict, data_dir: Path, agent: bool) -> dict:
+    path = eval_dir / "run.json"
+    run = json.loads(path.read_text()) if path.exists() else {}
+    return date_detail(eval_dir, run, stats["net"], data_dir=data_dir, agent=agent)
 
-    Mirrors rhagent.forward's exclusion + successor rules, computed from the
-    pos_*.csv files alone:
-      * window: [first day any symbol has a non-legacy row,
-                 last potentially scorable session -- the newest non-legacy
-                 pos row, so trailing failures after the last scored day
-                 still count]. The seeded/legacy prefix is not candidate.
-      * candidate day: a session in the window where at least one symbol has
-                 a non-legacy row. (Blank status cells read as 'legacy'; blank
-                 pos cells are undecided dates, i.e. pending.)
-      * excluded day: a candidate day where ANY symbol's status is not 'ok'
-                 (the scorer drops a day when any leg's verdict is missing),
-                 OR the day is the successor of a pending date -- pending =
-                 status 'failed' or a missing pos -- on that symbol's own row
-                 index. The scorer holds the session after a failure out too,
-                 because its P&L is computed against a position the retry will
-                 change. A skipped date leaves no row, so the successor is
-                 approximated as the next row date on that symbol's file.
-    Returns counts, the exclusion rate, and the last pos date, or None when
-    there are no candidate days.
-    """
-    frames = []
-    lo = hi = None
-    for f in sorted(eval_dir.glob("pos_*.csv")):
-        try:
-            df = pd.read_csv(f, parse_dates=["date"])
-        except Exception:  # noqa: BLE001
-            continue
-        if "status" not in df:
-            df["status"] = "legacy"
-        df["status"] = df["status"].fillna("legacy")
-        df["pos"] = (pd.to_numeric(df["pos"], errors="coerce")
-                     if "pos" in df else float("nan"))
-        frames.append(df)
-        nl = df.loc[df["status"] != "legacy", "date"]
-        if len(nl):
-            lo = nl.min() if lo is None else min(lo, nl.min())
-            hi = nl.max() if hi is None else max(hi, nl.max())
-    if lo is None:
+
+def _excluded_rate(detail: dict | None) -> dict | None:
+    if not detail or not detail["den"]:
         return None
-    per_date: dict = {}
-    successors = set()
-    for df in frames:
-        df = df[(df["date"] >= lo) & (df["date"] <= hi)]
-        pending = sorted(set(df.loc[(df["status"] == "failed")
-                                    | df["pos"].isna(), "date"]))
-        own_dates = sorted(set(df["date"]))
-        for p in pending:  # next session on THIS symbol's own index
-            later = [d for d in own_dates if d > p]
-            if later:
-                successors.add(later[0])
-        for d, st in zip(df["date"], df["status"]):
-            per_date.setdefault(d, []).append(st)
-    cand = {d for d, sts in per_date.items() if any(s != "legacy" for s in sts)}
-    if not cand:
-        return None
-    excluded = {d for d in cand
-                if d in successors or any(s != "ok" for s in per_date[d])}
-    return {"candidate": len(cand), "excluded": len(excluded),
-            "rate": len(excluded) / len(cand), "lastPos": hi.date().isoformat()}
+    num, den = detail["num"], detail["den"]
+    return {"candidate": den, "excluded": num, "rate": num / den,
+            "lastPos": detail["last_pos"].date().isoformat()}
 
 
 def _drawdown_reason(dd: float, trough: str) -> str:
     return f"fell {abs(dd):.2%} from its peak on {trough}, beyond the {abs(MAX_DRAWDOWN):.0%} limit"
 
 
-def _criteria(spec: dict, stats: dict, excluded, shared_map) -> list[dict]:
+def _criteria(spec: dict, stats: dict, detail, shared_map,
+              remaining: int | None, reachable: int) -> list[dict]:
     """The bar's provisional checks and any irreversible failures."""
     rid = spec["id"]
     out = []
@@ -253,38 +206,36 @@ def _criteria(spec: dict, stats: dict, excluded, shared_map) -> list[dict]:
         out.append({"key": key, "label": label, "value": value, "ok": ok,
                     "locked": bool(reason), "reason": reason, "title": title})
 
-    if not len(stats["net"]):
-        return out
     days, ret, dd = stats["days"], stats["totalReturn"], stats["maxDrawdown"]
-    remaining = (_bdays_between(date.fromisoformat(stats["end"]), spec["judge"])
-                 if spec["judge"] else 0)
-    required = spec["required_days"]
-    if required:
-        days_locked = locked("days", days=days, required_days=required,
-                             remaining_bdays=remaining)
-        chip("days", f"At least {required} scored days", f"{days}", days >= required,
-             reason=f"can reach only {days + remaining} of {required} scored days"
-             if days_locked else "")
-    if rid == "mean_reversion_real":
-        chip("cum", "Gain after trading costs", _pct(ret),
-             ret is not None and ret > _EPS)
-        ci = stats["sharpeCi"]
-        chip("sharpeCi", "Evidence of gains after accounting for risk",
-             f"[{ci[0]:.2f}, {ci[1]:.2f}]" if ci else "—", ci[0] > _EPS if ci else None,
-             title="The lower end of the bootstrap 95% confidence interval for Sharpe must be above zero.")
-        dd_locked = locked("maxdd", max_drawdown=dd)
-        chip("maxdd", f"Biggest fall from a peak: {abs(MAX_DRAWDOWN):.0%} limit", _pct(dd),
-             None if dd is None else not dd_locked,
-             reason=_drawdown_reason(dd, stats["drawdownTrough"]) if dd_locked else "")
-    else:
-        chip("cum", "Return after trading costs", _pct(ret), None)
-        chip("maxdd", "Biggest fall from a peak", _pct(dd), None)
+    if days:
+        required = spec["required_days"]
+        if required:
+            days_locked = remaining is not None and locked(
+                "days", days=days, required_days=required, remaining_bdays=remaining + reachable)
+            chip("days", f"At least {required} scored days", f"{days}", days >= required,
+                 reason=f"can reach only {days + remaining + reachable} of {required} scored days"
+                 if days_locked else "")
+        if rid == "mean_reversion_real":
+            chip("cum", "Gain after trading costs", _pct(ret),
+                 ret is not None and ret > _EPS)
+            ci = stats["sharpeCi"]
+            chip("sharpeCi", "Evidence of gains after accounting for risk",
+                 f"[{ci[0]:.2f}, {ci[1]:.2f}]" if ci else "—", ci[0] > _EPS if ci else None,
+                 title="The lower end of the bootstrap 95% confidence interval for Sharpe must be above zero.")
+            dd_locked = locked("maxdd", max_drawdown=dd)
+            chip("maxdd", f"Biggest fall from a peak: {abs(MAX_DRAWDOWN):.0%} limit", _pct(dd),
+                 None if dd is None else not dd_locked,
+                 reason=_drawdown_reason(dd, stats["drawdownTrough"]) if dd_locked else "")
+        else:
+            chip("cum", "Return after trading costs", _pct(ret), None)
+            chip("maxdd", "Biggest fall from a peak", _pct(dd), None)
     if rid in AGENT_RECORDS:
-        ex = excluded or {}
-        ex_remaining = (_bdays_between(date.fromisoformat(ex["lastPos"]), spec["judge"])
-                        if ex and spec["judge"] else 0)
-        ex_locked = ex and locked("excluded", excluded=ex["excluded"],
-                                  candidate=ex["candidate"], remaining_bdays=ex_remaining)
+        ex = _excluded_rate(detail)
+        if not days and not ex:
+            return out
+        ex_locked = ex and remaining is not None and locked(
+            "excluded", excluded=len(detail["permanent"]),
+            candidate=ex["candidate"], remaining_bdays=remaining)
         chip("excluded", f"Fewer than {EXCLUDED_LIMIT:.0%} of days skipped",
              (f"{ex['rate'] * 100:.1f}% ({ex['excluded']}/{ex['candidate']})"
               if ex else "—"),
@@ -691,8 +642,9 @@ def _overview_answer(records: list, shared_map: dict, today: date) -> str:
         window = "On the one day both ran" if days == 1 else f"Over the {days} days both ran"
         answer += (f" {window}, the AI agent {_gain_loss(shared['a'])}"
                    f" and the rule {_gain_loss(shared['b'])}.")
-    if by_id["agent_ctx"]["locked"]:
-        answer += " The AI agent with market summary can no longer pass."
+    for rid in AGENT_RECORDS:
+        if by_id[rid]["locked"]:
+            answer += f" The {by_id[rid]['label']} can no longer pass."
     return answer
 
 
@@ -726,16 +678,15 @@ def _build(journal: Path, data_dir: Path, bars_path: Path, ledger_path: Path,
             return empty
 
     # --- judged records ---
-    stats_map, excluded_map = {}, {}
+    stats_map, date_map = {}, {}
     for spec in RECORDS:
         rid = spec["id"]
         st = safe(f"record:{rid}", lambda s=spec: _record_stats(
             forward_dir / s["id"]), _empty_stats())
         stats_map[rid] = st
-        if rid in AGENT_RECORDS:
-            excluded_map[rid] = safe(f"excluded:{rid}",
-                                     lambda s=spec: _excluded_rate(
-                                         forward_dir / s["id"]), None)
+        if spec["judge"]:
+            date_map[rid] = safe(f"dates:{rid}", lambda: _record_dates(
+                forward_dir / rid, st, data_dir, rid in AGENT_RECORDS), None)
     shared_map = {}
     for a, b in SHARED_PAIRS:
         shared_map[(a, b)] = safe(f"shared:{a}:{b}",
@@ -748,16 +699,22 @@ def _build(journal: Path, data_dir: Path, bars_path: Path, ledger_path: Path,
         st = stats_map[rid]
         judge = spec["judge"]
         to_judge = _bdays_between(today, judge) if judge else None
+        detail = date_map.get(rid)
+        remaining = (safe(f"sessions:{rid}", lambda: sessions_left(detail, st["net"], judge), None)
+                     if judge else None)
+        reachable = sum(d.date() <= judge for d in detail["reachable"]) if detail and judge else 0
         criteria = safe(f"criteria:{rid}",
-                        lambda: _criteria(spec, st, excluded_map.get(rid), shared_map), [])
+                        lambda: _criteria(spec, st, detail, shared_map, remaining, reachable), [])
+        excluded = (safe(f"excluded:{rid}", lambda: _excluded_rate(detail), None)
+                    if rid in AGENT_RECORDS else None)
         records.append({
             **spec,
             "stats": {k: v for k, v in st.items() if k != "net"},
             "criteria": criteria,
             "locked": any(c["locked"] for c in criteria),
-            "excluded": excluded_map.get(rid),
+            "excluded": excluded,
             "toJudgment": to_judge,
-            "projectedDays": (st["days"] + to_judge) if to_judge is not None else None,
+            "projectedDays": st["days"] + remaining + reachable if remaining is not None else None,
         })
     answer = safe("answer", lambda: _overview_answer(records, shared_map, today),
                   "The verdict is unavailable.")
@@ -1204,13 +1161,12 @@ def render(d: dict, private: dict | None) -> str:
   <p class="sub">Dated events derivable from the public aggregates.</p>
   {_render_activity(d["activity"])}</section>
 <div class="foot">
-  <b>Excluded-day rate</b> (agent records): candidate days are sessions between
-  the first non-legacy decision day and the last potentially scorable session
-  (the latest bar date in the price cache) where at least one symbol has a
-  non-legacy decision row. A candidate day is excluded when any symbol's
-  decision that day is not status ok — or, mirroring rhagent.forward, the next
-  session on that symbol's own bar index after a failed or undecided date is
-  also held out, so both days of a failed pair count as excluded.<br>
+  <b>Excluded-day rate</b> (agent records): candidate sessions come from the
+  price bars through the last position date, with a fallback to the position
+  files. A session is excluded when any symbol's decision is missing or its
+  status is other than ok. The next session for that symbol is also held out
+  after a failed or undecided date. Only permanent exclusions can lock the
+  record.<br>
   <a href="{_esc(d["actionsUrl"])}" style="color:var(--acc)">Run &amp; cancel history on GitHub Actions</a>
 </div>
 </details>
