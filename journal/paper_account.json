@@ -1,15 +1,15 @@
 {
-  "cash_usd": 4653.011486023983,
-  "date": "2026-11-13",
+  "cash_usd": 4625.091813133334,
+  "date": "2026-12-04",
   "positions": {
-    "NVDA": {
+    "ABBV": {
       "cost_basis_usd": 250.0,
-      "shares": 1.5043022824922498
+      "shares": 0.8753501213490437
     },
-    "PFE": {
+    "ABT": {
       "cost_basis_usd": 250.0,
-      "shares": 8.671522742337311
+      "shares": 2.448340010828047
     }
   },
-  "realized_pnl_today_usd": 214.52144206192122
+  "realized_pnl_today_usd": -27.919672890649025
 }

@@ -11395,3 +11395,653 @@
 {"date": "2026-11-11", "symbol": "GOOGL", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
 {"date": "2026-11-11", "symbol": "KO", "target": 1.0, "reason": "agent: Positive momentum and low volatility support maintaining current long position.", "status": "ok"}
 {"date": "2026-11-11", "symbol": "NOW", "target": -1.0, "reason": "agent: Negative 5d momentum trend favors staying short.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "AAPL", "target": 1.0, "reason": "agent: Slightly positive momentum, low volatility; hold long.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "ABBV", "target": 1.0, "reason": "agent: Positive 5d momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "ABT", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "ADBE", "target": -1.0, "reason": "agent: Negative 5-day momentum; reverse long to short on downtrend.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "AMD", "target": 1.0, "reason": "agent: Strong positive 5d momentum; flip from short to long.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "AMGN", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "AMZN", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "AVGO", "target": 1.0, "reason": "agent: Positive 5-day momentum favors long over current short position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "AXP", "target": 0.0, "reason": "agent: Negative 5d momentum; exit long to flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "BA", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downtrend; short BA from flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "BAC", "target": 0.0, "reason": "agent: Positive 5d momentum argues against short position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "BLK", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "BMY", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long position to flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "C", "target": 1.0, "reason": "agent: Positive 5d momentum exceeds vol; reverse short to long.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "CAT", "target": -1.0, "reason": "agent: Negative 5-day momentum; remain short.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "CMCSA", "target": 0.0, "reason": "agent: Negative 5d momentum suggests exiting long position to flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "COST", "target": -1.0, "reason": "agent: Negative 5d momentum exceeds vol; reverse to short.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "CRM", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "CSCO", "target": 1.0, "reason": "agent: Positive 5d momentum; reverse short to long.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "CVX", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "DHR", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "DIS", "target": 0.0, "reason": "agent: Negative 5d momentum suggests exiting long to limit downside risk.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "GE", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining the long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "GILD", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor holding the long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "GOOGL", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downtrend; short from flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "GS", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering long from flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "HD", "target": 1.0, "reason": "agent: Positive 5d momentum and contained volatility justify maintaining long exposure.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "HON", "target": 1.0, "reason": "agent: Positive momentum and low volatility support maintaining long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "IBM", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "INTC", "target": 1.0, "reason": "agent: Positive 5-day momentum favors long over short", "status": "ok"}
+{"date": "2026-10-29", "symbol": "JNJ", "target": 1.0, "reason": "agent: Positive momentum and low volatility support long entry.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "JPM", "target": 1.0, "reason": "agent: Positive 5-day momentum and low volatility support holding long.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "KO", "target": 0.0, "reason": "agent: Negative 5d momentum, exit long to limit downside", "status": "ok"}
+{"date": "2026-10-29", "symbol": "LIN", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "LLY", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "LOW", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "MA", "target": 1.0, "reason": "agent: Positive momentum and low volatility support maintaining long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "MCD", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility favor staying long.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "MDT", "target": 1.0, "reason": "agent: Slightly positive 5d momentum; maintain long exposure.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "META", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downtrend; initiate short position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "MRK", "target": 0.0, "reason": "agent: Negative 5-day momentum; reduce long to flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "MS", "target": 1.0, "reason": "agent: Positive 5d momentum favors long; cover short position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "MSFT", "target": 1.0, "reason": "agent: Positive momentum with low volatility; initiate long from flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "NFLX", "target": 0.0, "reason": "agent: Negative 5-day momentum; reduce long exposure to flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "NKE", "target": 1.0, "reason": "agent: Weak positive momentum and low volatility favor holding long.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "NOW", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long position to limit downside risk.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "NVDA", "target": 0.0, "reason": "agent: Positive 5d momentum suggests covering short; remain flat pending confirmation.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "ORCL", "target": 1.0, "reason": "agent: Strong positive 5d momentum; reverse short to long.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "PEP", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to limit downside risk.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "PFE", "target": 0.0, "reason": "agent: Negative 5-day momentum suggests exiting long position", "status": "ok"}
+{"date": "2026-10-29", "symbol": "PG", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "PM", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "QCOM", "target": 1.0, "reason": "agent: Strong positive 5d momentum; reverse short to long.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "SBUX", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding current long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "SPY", "target": 1.0, "reason": "agent: Positive 5-day momentum supports switching from short to long.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "T", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to avoid further downside.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "TMO", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor maintaining long exposure.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "TSLA", "target": 1.0, "reason": "agent: Positive 5-day momentum favors long over current short position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "TXN", "target": 1.0, "reason": "agent: Strong positive 5d momentum supports long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "UNH", "target": -1.0, "reason": "agent: Negative 5-day momentum; reverse long to short on UNH.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "UNP", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the current long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "V", "target": 0.0, "reason": "agent: Slightly negative 5d momentum warrants reducing long exposure to flat.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "VZ", "target": 0.0, "reason": "agent: Negative 5d momentum; exit long to limit downside.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "WFC", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-10-29", "symbol": "WMT", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility; maintain long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "AAPL", "target": 0.0, "reason": "agent: Negative 5d momentum; exit long position to limit risk", "status": "ok"}
+{"date": "2026-10-30", "symbol": "ABBV", "target": 1.0, "reason": "agent: Positive momentum and low volatility support maintaining long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "ABT", "target": 1.0, "reason": "agent: Positive 5d momentum; maintain long exposure.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "ADBE", "target": -1.0, "reason": "agent: Negative 5d momentum supports holding short position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "AMD", "target": 0.0, "reason": "agent: Negative 5-day momentum suggests exiting long position to avoid further downside.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "AMGN", "target": 1.0, "reason": "agent: Positive momentum and low volatility justify holding the long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "AMZN", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "AVGO", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "AXP", "target": 1.0, "reason": "agent: Positive 5d momentum, low volatility, flat position favors long.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "BA", "target": -1.0, "reason": "agent: Negative 5-day momentum; hold short on persistent downtrend.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "BAC", "target": -1.0, "reason": "agent: Negative 5-day momentum; take short position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "BLK", "target": 1.0, "reason": "agent: Positive 5d momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "BMY", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering long from flat.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "C", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "CAT", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position to follow downtrend.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "CMCSA", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering a long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "COST", "target": 1.0, "reason": "agent: Positive 5d momentum, reverse short to long", "status": "ok"}
+{"date": "2026-10-30", "symbol": "CRM", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downside; short from flat.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "CSCO", "target": 0.0, "reason": "agent: Negative 5d momentum; exit long to reduce risk.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "CVX", "target": 1.0, "reason": "agent: Positive momentum trend favors holding current long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "DHR", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding current long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "DIS", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downside; initiate short position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "GE", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "GILD", "target": 1.0, "reason": "agent: Strong positive 5-day momentum; hold long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "GOOGL", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "GS", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "HD", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding existing long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "HON", "target": 0.0, "reason": "agent: Negative momentum; exit long position and stay flat.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "IBM", "target": 1.0, "reason": "agent: Positive momentum and low volatility justify holding the long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "INTC", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to avoid further downside.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "JNJ", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor holding the long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "JPM", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility support maintaining long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "KO", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering a long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "LIN", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility favor long entry.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "LLY", "target": 1.0, "reason": "agent: Strong positive 5d momentum; maintain long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "LOW", "target": 1.0, "reason": "agent: Positive momentum trend favors holding current long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "MA", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "MCD", "target": 1.0, "reason": "agent: Positive momentum and low volatility support maintaining long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "MDT", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "META", "target": -1.0, "reason": "agent: Negative momentum trend favors staying short.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "MRK", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering long from flat.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "MS", "target": 1.0, "reason": "agent: Positive momentum trend favors holding existing long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "MSFT", "target": 0.0, "reason": "agent: Negative momentum, exit long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "NFLX", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downward trend; initiate short from flat.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "NKE", "target": 1.0, "reason": "agent: Positive 5d momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "NOW", "target": -1.0, "reason": "agent: Strong negative 5d momentum indicates further downside from flat.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "NVDA", "target": -1.0, "reason": "agent: 5-day momentum is negative; short NVDA.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "ORCL", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "PEP", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering long from flat.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "PFE", "target": 1.0, "reason": "agent: Positive 5-day momentum and flat position support a long entry.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "PG", "target": 1.0, "reason": "agent: Positive 5d momentum warrants long from flat.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "PM", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "QCOM", "target": 0.0, "reason": "agent: Negative 5-day momentum; close long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "SBUX", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "SPY", "target": 1.0, "reason": "agent: Slightly negative momentum, low volatility; hold long.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "T", "target": 1.0, "reason": "agent: Positive 5-day momentum supports long entry from flat.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "TMO", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "TSLA", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "TXN", "target": 1.0, "reason": "agent: Positive momentum trend favors holding current long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "UNH", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "UNP", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "V", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering long from flat.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "VZ", "target": 0.0, "reason": "agent: Momentum too weak to justify new position", "status": "ok"}
+{"date": "2026-10-30", "symbol": "WFC", "target": 1.0, "reason": "agent: Positive 5d momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-10-30", "symbol": "WMT", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility support maintaining long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "AAPL", "target": -1.0, "reason": "agent: Negative 5-day momentum suggests further downside; enter short.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "ABBV", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain current long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "ABT", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility favor staying long.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "ADBE", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "AMD", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downside; short from flat position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "AMGN", "target": 1.0, "reason": "agent: Positive momentum and low volatility support maintaining long exposure.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "AMZN", "target": -1.0, "reason": "agent: Negative 5d momentum favors maintaining short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "AVGO", "target": 0.0, "reason": "agent: Negative 5-day momentum warrants exiting long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "AXP", "target": 1.0, "reason": "agent: Positive momentum trend favors holding current long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "BA", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "BAC", "target": -1.0, "reason": "agent: Negative 5d momentum supports holding short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "BLK", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "BMY", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "C", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding existing long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "CAT", "target": -1.0, "reason": "agent: Negative 5d momentum; hold short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "CMCSA", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "COST", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor staying long.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "CRM", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "CSCO", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downtrend; short from flat.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "CVX", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "DHR", "target": 0.0, "reason": "agent: Negative 5D momentum; exit long position to limit risk.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "DIS", "target": 1.0, "reason": "agent: Positive 5d momentum favors long over current short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "GE", "target": 1.0, "reason": "agent: Positive momentum and low volatility support maintaining long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "GILD", "target": 1.0, "reason": "agent: Strong positive 5-day momentum; hold long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "GOOGL", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "GS", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain current long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "HD", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "HON", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering long from flat.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "IBM", "target": 0.0, "reason": "agent: Slightly negative 5d momentum; exit long to de-risk.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "INTC", "target": -1.0, "reason": "agent: 5d momentum negative; short INTC from flat position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "JNJ", "target": 1.0, "reason": "agent: Positive 5-day momentum; hold long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "JPM", "target": 1.0, "reason": "agent: Positive momentum and low volatility; remain long.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "KO", "target": 1.0, "reason": "agent: Positive momentum and low volatility support maintaining long exposure.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "LIN", "target": 1.0, "reason": "agent: Positive momentum and low volatility support maintaining long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "LLY", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "LOW", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "MA", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "MCD", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "MDT", "target": 1.0, "reason": "agent: Positive 5-day momentum; hold existing long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "META", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "MRK", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "MS", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding current long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "MSFT", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downside; initiate short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "NFLX", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining existing short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "NKE", "target": 1.0, "reason": "agent: Positive 5d momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "NOW", "target": -1.0, "reason": "agent: Negative 5d momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "NVDA", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "ORCL", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to avoid further downside.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "PEP", "target": 1.0, "reason": "agent: Positive momentum trend favors holding existing long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "PFE", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor holding the long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "PG", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "PM", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "QCOM", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downtrend; open short from flat position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "SBUX", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "SPY", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to flat.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "T", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "TMO", "target": 0.0, "reason": "agent: Weak negative momentum suggests reducing long exposure to flat.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "TSLA", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "TXN", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "UNH", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "UNP", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility support holding long.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "V", "target": 1.0, "reason": "agent: Strong positive momentum and low volatility; maintain long exposure.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "VZ", "target": 1.0, "reason": "agent: Positive momentum suggests long entry from flat position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "WFC", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor maintaining long position.", "status": "ok"}
+{"date": "2026-11-02", "symbol": "WMT", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "AAPL", "target": -1.0, "reason": "agent: Negative momentum and low volatility favor staying short.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "ABBV", "target": 0.0, "reason": "agent: Slightly negative momentum; exit long to flat.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "ABT", "target": 1.0, "reason": "agent: Positive momentum trend favors holding current long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "ADBE", "target": -1.0, "reason": "agent: Negative 5-day momentum; hold existing short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "AMD", "target": -1.0, "reason": "agent: Negative 5d momentum trend favors staying short.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "AMGN", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility support holding long.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "AMZN", "target": -1.0, "reason": "agent: Negative 5-day momentum favors maintaining the short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "AVGO", "target": -1.0, "reason": "agent: Negative 5-day momentum suggests further downside; initiate short.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "AXP", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "BA", "target": 1.0, "reason": "agent: Positive 5-day momentum supports switching from short to long.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "BAC", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "BLK", "target": 1.0, "reason": "agent: Positive 5d momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "BMY", "target": 1.0, "reason": "agent: Slightly positive momentum supports holding long position", "status": "ok"}
+{"date": "2026-11-03", "symbol": "C", "target": 1.0, "reason": "agent: Slightly positive momentum; maintain existing long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "CAT", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "CMCSA", "target": 1.0, "reason": "agent: Positive 5d momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "COST", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "CRM", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "CSCO", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "CVX", "target": -1.0, "reason": "agent: Negative five-day momentum warrants short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "DHR", "target": 0.0, "reason": "agent: Slightly negative 5d momentum; no conviction to trade from flat.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "DIS", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor holding long.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "GE", "target": 1.0, "reason": "agent: Strong positive 5-day momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "GILD", "target": 1.0, "reason": "agent: Positive 5-day momentum and low volatility support maintaining long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "GOOGL", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "GS", "target": 0.0, "reason": "agent: Negative 5d momentum, exit long to flat", "status": "ok"}
+{"date": "2026-11-03", "symbol": "HD", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "HON", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "IBM", "target": 0.0, "reason": "agent: Momentum near zero; stay flat until clearer trend emerges.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "INTC", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "JNJ", "target": 0.0, "reason": "agent: Negative 5-day momentum suggests exiting current long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "JPM", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility support holding long.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "KO", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility favor staying long.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "LIN", "target": 1.0, "reason": "agent: Positive momentum and low volatility support holding long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "LLY", "target": 1.0, "reason": "agent: Strong positive 5-day momentum; hold long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "LOW", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "MA", "target": 1.0, "reason": "agent: Positive momentum and low volatility support holding long.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "MCD", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "MDT", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility support maintaining long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "META", "target": 0.0, "reason": "agent: Slightly positive momentum; cover short and stay flat.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "MRK", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "MS", "target": 0.0, "reason": "agent: Negative momentum; exit long, stay flat.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "MSFT", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining current short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "NFLX", "target": 1.0, "reason": "agent: Positive 5d momentum favors long over current short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "NKE", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining the current long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "NOW", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "NVDA", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "ORCL", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downside; short from flat.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "PEP", "target": 1.0, "reason": "agent: Positive 5d momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "PFE", "target": 1.0, "reason": "agent: Positive momentum and low volatility justify holding long.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "PG", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "PM", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "QCOM", "target": -1.0, "reason": "agent: Negative 5d momentum favors maintaining short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "SBUX", "target": 1.0, "reason": "agent: Positive momentum favors holding the existing long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "SPY", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downtrend; short SPY.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "T", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "TMO", "target": 1.0, "reason": "agent: Positive 5-day momentum supports initiating a long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "TSLA", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long position to limit downside risk.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "TXN", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "UNH", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining the short position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "UNP", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "V", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor holding long.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "VZ", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "WFC", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-03", "symbol": "WMT", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "AAPL", "target": 1.0, "reason": "agent: Positive momentum signals upward trend; switch from short to long.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "ABBV", "target": 1.0, "reason": "agent: Positive 5-day momentum and low volatility support long entry.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "ABT", "target": 1.0, "reason": "agent: Strong positive momentum with low volatility; hold existing long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "ADBE", "target": -1.0, "reason": "agent: Slightly negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "AMD", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "AMGN", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining the current long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "AMZN", "target": 1.0, "reason": "agent: Positive 5d momentum favors long; cover short and go long.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "AVGO", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "AXP", "target": 1.0, "reason": "agent: Positive 5-day momentum; hold existing long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "BA", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding current long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "BAC", "target": 0.0, "reason": "agent: Cover short on positive momentum; await clearer direction.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "BLK", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "BMY", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "C", "target": 1.0, "reason": "agent: Positive momentum and low volatility support holding long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "CAT", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "CMCSA", "target": 1.0, "reason": "agent: Strong positive momentum with low volatility; hold long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "COST", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "CRM", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "CSCO", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "CVX", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "DHR", "target": 1.0, "reason": "agent: Positive 5d momentum supports modest long entry", "status": "ok"}
+{"date": "2026-11-04", "symbol": "DIS", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor maintaining long exposure.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "GE", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "GILD", "target": 1.0, "reason": "agent: Strong positive 5-day momentum; hold long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "GOOGL", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "GS", "target": 1.0, "reason": "agent: Positive 5-day momentum supports long entry from flat.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "HD", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "HON", "target": 1.0, "reason": "agent: Positive momentum and low volatility justify maintaining long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "IBM", "target": 1.0, "reason": "agent: Slightly positive 5-day momentum supports a long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "INTC", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "JNJ", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "JPM", "target": 1.0, "reason": "agent: Positive momentum and low volatility; maintain long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "KO", "target": 1.0, "reason": "agent: Positive momentum trend supports holding long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "LIN", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor staying long.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "LLY", "target": 1.0, "reason": "agent: Strong positive 5-day momentum; hold long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "LOW", "target": 1.0, "reason": "agent: Strong 5d momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "MA", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "MCD", "target": 1.0, "reason": "agent: Strong positive 5-day momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "MDT", "target": 1.0, "reason": "agent: Strong positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "META", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "MRK", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "MS", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering long from flat.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "MSFT", "target": 1.0, "reason": "agent: Positive 5-day momentum suggests upside; cover short and go long.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "NFLX", "target": 1.0, "reason": "agent: Positive 5-day momentum and low volatility justify holding long.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "NKE", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding current long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "NOW", "target": -1.0, "reason": "agent: Negative momentum persists; maintain short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "NVDA", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "ORCL", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "PEP", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "PFE", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "PG", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor staying long.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "PM", "target": 1.0, "reason": "agent: Positive 5d momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "QCOM", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "SBUX", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "SPY", "target": -1.0, "reason": "agent: Negative 5d momentum supports holding the short position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "T", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "TMO", "target": 1.0, "reason": "agent: Weak positive momentum and low volatility favor holding long.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "TSLA", "target": -1.0, "reason": "agent: Negative five-day momentum indicates downward trend; initiate short.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "TXN", "target": 1.0, "reason": "agent: Slight positive momentum; maintain long exposure.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "UNH", "target": 1.0, "reason": "agent: Positive 5-day momentum supports flipping short to long.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "UNP", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "V", "target": 1.0, "reason": "agent: Strong positive momentum, low volatility; hold long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "VZ", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor maintaining current long position.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "WFC", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility favor staying long.", "status": "ok"}
+{"date": "2026-11-04", "symbol": "WMT", "target": 1.0, "reason": "agent: Positive momentum and low volatility support holding long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "AAPL", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "ABBV", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining the current long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "ABT", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "ADBE", "target": 1.0, "reason": "agent: Positive 5d momentum favors long over current short position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "AMD", "target": 1.0, "reason": "agent: Strong positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "AMGN", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "AMZN", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "AVGO", "target": 1.0, "reason": "agent: Strong positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "AXP", "target": -1.0, "reason": "agent: Negative 5d momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "BA", "target": -1.0, "reason": "agent: Negative 5-day momentum supports holding short position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "BAC", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering long from flat.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "BLK", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "BMY", "target": 1.0, "reason": "agent: Positive 5-day momentum supports switching from short to long.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "C", "target": 1.0, "reason": "agent: Positive momentum and low volatility; maintain long exposure.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "CAT", "target": 1.0, "reason": "agent: Strong positive 5d momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "CMCSA", "target": 1.0, "reason": "agent: Positive 5-day momentum supports entering long from flat position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "COST", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility favor holding long.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "CRM", "target": 1.0, "reason": "agent: Positive 5-day momentum; cover short and go long.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "CSCO", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "CVX", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain long position in CVX.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "DHR", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "DIS", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "GE", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "GILD", "target": 1.0, "reason": "agent: Positive 5-day momentum and low volatility favor long.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "GOOGL", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "GS", "target": 1.0, "reason": "agent: Strong positive momentum; hold existing long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "HD", "target": 1.0, "reason": "agent: Positive 5d momentum; reverse short to long.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "HON", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining the long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "IBM", "target": 1.0, "reason": "agent: Positive 5-day momentum favors long over current short", "status": "ok"}
+{"date": "2026-11-13", "symbol": "INTC", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "JNJ", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor staying long.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "JPM", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "KO", "target": 1.0, "reason": "agent: Positive momentum and low volatility support maintaining long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "LIN", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility support maintaining long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "LLY", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "LOW", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining the long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "MA", "target": 1.0, "reason": "agent: Positive 5-day momentum supports long entry from flat.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "MCD", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downside bias; short MCD.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "MDT", "target": 1.0, "reason": "agent: Positive 5d momentum favors long; cover short and go long.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "META", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "MRK", "target": 1.0, "reason": "agent: Positive 5-day momentum and low volatility favor long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "MS", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "MSFT", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "NFLX", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "NKE", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining current short position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "NOW", "target": 1.0, "reason": "agent: Positive 5d momentum favors long over current short position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "NVDA", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining current short position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "ORCL", "target": 1.0, "reason": "agent: Strong positive 5-day momentum favors maintaining current long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "PEP", "target": 1.0, "reason": "agent: Positive 5-day momentum; enter long from flat.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "PFE", "target": -1.0, "reason": "agent: Negative 5d momentum supports holding short position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "PG", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "PM", "target": 1.0, "reason": "agent: Positive 5-day momentum; cover short and go long.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "QCOM", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining the long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "SBUX", "target": 1.0, "reason": "agent: Slightly positive 5-day momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "SPY", "target": 1.0, "reason": "agent: Positive 5-day momentum; hold long SPY position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "T", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "TMO", "target": 1.0, "reason": "agent: Positive 5d momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "TSLA", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "TXN", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the current long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "UNH", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "UNP", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "V", "target": 1.0, "reason": "agent: Positive 5-day momentum supports long entry from flat.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "VZ", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "WFC", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding current long position.", "status": "ok"}
+{"date": "2026-11-13", "symbol": "WMT", "target": 1.0, "reason": "agent: Positive 5-day momentum supports long entry from flat position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "AAPL", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding current long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "ABBV", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain long exposure.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "ABT", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "ADBE", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "AMD", "target": 1.0, "reason": "agent: 5d momentum slightly negative but below volatility noise; hold long.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "AMGN", "target": 0.0, "reason": "agent: Negative 5-day momentum suggests exiting long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "AMZN", "target": 0.0, "reason": "agent: Negative 5-day momentum warrants exiting long position; flatten today.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "AVGO", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining the long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "AXP", "target": -1.0, "reason": "agent: Negative 5d momentum; maintain existing short position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "BA", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "BAC", "target": 0.0, "reason": "agent: Negative 5d momentum suggests exiting current long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "BLK", "target": 0.0, "reason": "agent: Negative 5-day momentum; flatten long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "BMY", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "C", "target": 0.0, "reason": "agent: Negative 5d momentum; exit long position to flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "CAT", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long position to limit risk.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "CMCSA", "target": 1.0, "reason": "agent: Positive momentum and low volatility favor maintaining long exposure.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "COST", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining the long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "CRM", "target": 1.0, "reason": "agent: Momentum near zero; maintain current long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "CSCO", "target": 0.0, "reason": "agent: Negative 5-day momentum; reduce long exposure to flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "CVX", "target": 1.0, "reason": "agent: Positive momentum trend favors holding current long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "DHR", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long position to flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "DIS", "target": 0.0, "reason": "agent: Negative 5-day momentum signals exit from long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "GE", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long position to flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "GILD", "target": 0.0, "reason": "agent: Negative 5-day momentum warrants exiting current long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "GOOGL", "target": 0.0, "reason": "agent: Negative 5-day momentum; reduce long exposure.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "GS", "target": 0.0, "reason": "agent: Negative 5d momentum; exit long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "HD", "target": 0.0, "reason": "agent: Negative momentum warrants reducing long exposure to flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "HON", "target": 0.0, "reason": "agent: Negative 5-day momentum; reduce long exposure to flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "IBM", "target": 0.0, "reason": "agent: Negative 5d momentum suggests exiting current long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "INTC", "target": 0.0, "reason": "agent: Negative momentum suggests exiting long position; remain flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "JNJ", "target": 1.0, "reason": "agent: Positive 5d momentum; maintain long exposure.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "JPM", "target": -1.0, "reason": "agent: Negative 5-day momentum; reverse long to short.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "KO", "target": 1.0, "reason": "agent: Positive momentum and low volatility justify maintaining long exposure.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "LIN", "target": 1.0, "reason": "agent: Positive 5-day momentum and low volatility support holding long.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "LLY", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "LOW", "target": 0.0, "reason": "agent: 5d momentum negative; reduce long exposure to flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "MA", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain current long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "MCD", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "MDT", "target": 1.0, "reason": "agent: Positive 5d momentum justifies maintaining current long exposure.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "META", "target": -1.0, "reason": "agent: Negative 5d momentum; reverse long to short.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "MRK", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long position to flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "MS", "target": 0.0, "reason": "agent: Negative 5-day momentum warrants exiting long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "MSFT", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "NFLX", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining existing short position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "NKE", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "NOW", "target": 0.0, "reason": "agent: Negative 5d momentum warrants exiting long to flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "NVDA", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "ORCL", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "PEP", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "PFE", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "PG", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "PM", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "QCOM", "target": 0.0, "reason": "agent: Negative 5-day momentum suggests exiting long position to limit risk.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "SBUX", "target": 1.0, "reason": "agent: Slightly negative momentum with low volatility; hold current long.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "SPY", "target": 0.0, "reason": "agent: Negative 5-day momentum; reduce long exposure to flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "T", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "TMO", "target": 0.0, "reason": "agent: Negative 5d momentum suggests exiting long to limit downside risk.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "TSLA", "target": 1.0, "reason": "agent: Weak positive momentum; hold existing long exposure.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "TXN", "target": 0.0, "reason": "agent: Weakly negative momentum; reduce long exposure to flat.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "UNH", "target": 1.0, "reason": "agent: Positive 5-day momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "UNP", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "V", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "VZ", "target": 1.0, "reason": "agent: Slightly positive momentum and low volatility justify maintaining long.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "WFC", "target": 1.0, "reason": "agent: Weak negative momentum; maintain long position.", "status": "ok"}
+{"date": "2026-11-16", "symbol": "WMT", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "AAPL", "target": 1.0, "reason": "agent: Positive 5d momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "ABBV", "target": 1.0, "reason": "agent: Slightly negative momentum insufficient to exit long; low volatility.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "ABT", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "ADBE", "target": 0.0, "reason": "agent: Negative 5d momentum; reduce long to flat.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "AMD", "target": 0.0, "reason": "agent: Negative 5d momentum suggests exiting long position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "AMGN", "target": -1.0, "reason": "agent: Negative 5d momentum; short from flat", "status": "ok"}
+{"date": "2026-11-17", "symbol": "AMZN", "target": -1.0, "reason": "agent: Negative 5-day momentum suggests further downside; initiate short.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "AVGO", "target": 1.0, "reason": "agent: Positive 5-day momentum supports staying long.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "AXP", "target": -1.0, "reason": "agent: Negative 5d momentum supports holding short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "BA", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "BAC", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downside pressure; short from flat position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "BLK", "target": -1.0, "reason": "agent: Negative 5d momentum signals downside; short from flat.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "BMY", "target": -1.0, "reason": "agent: Negative 5-day momentum; reverse long to short on downtrend.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "C", "target": -1.0, "reason": "agent: Negative 5-day momentum signals short entry", "status": "ok"}
+{"date": "2026-11-17", "symbol": "CAT", "target": -1.0, "reason": "agent: Negative 5-day momentum; enter short from flat.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "CMCSA", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "COST", "target": 1.0, "reason": "agent: Positive momentum and low volatility support holding long.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "CRM", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long position to limit losses.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "CSCO", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downside risk; short CSCO.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "CVX", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding long position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "DHR", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downside; short from flat.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "DIS", "target": -1.0, "reason": "agent: Negative risk-adjusted momentum supports short position", "status": "ok"}
+{"date": "2026-11-17", "symbol": "GE", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downward trend; open short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "GILD", "target": 0.0, "reason": "agent: Momentum near flat; no clear edge to enter new position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "GOOGL", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downward trend; short GOOGL.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "GS", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downside risk; short GS.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "HD", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downside; short from flat position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "HON", "target": -1.0, "reason": "agent: Negative 5-day momentum suggests short exposure", "status": "ok"}
+{"date": "2026-11-17", "symbol": "IBM", "target": -1.0, "reason": "agent: Negative 5d momentum signals downside; short from flat.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "INTC", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downtrend; short INTC.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "JNJ", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to flat.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "JPM", "target": -1.0, "reason": "agent: Negative 5-day momentum trend; maintain existing short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "KO", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "LIN", "target": -1.0, "reason": "agent: Negative 5-day momentum; reverse long to short.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "LLY", "target": 0.0, "reason": "agent: Negative 5-day momentum suggests exiting current long position", "status": "ok"}
+{"date": "2026-11-17", "symbol": "LOW", "target": 0.0, "reason": "agent: negative 5d momentum, remain flat", "status": "ok"}
+{"date": "2026-11-17", "symbol": "MA", "target": 0.0, "reason": "agent: Negative 5d momentum; exit long to limit downside.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "MCD", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "MDT", "target": 1.0, "reason": "agent: Positive 5d momentum; maintain long exposure.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "META", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining existing short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "MRK", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downside; short from flat.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "MS", "target": -1.0, "reason": "agent: Negative momentum signals downside; short from flat position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "MSFT", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "NFLX", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "NKE", "target": -1.0, "reason": "agent: Negative 5d momentum supports holding existing short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "NOW", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downside; short from flat.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "NVDA", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "ORCL", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downside; short ORCL.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "PEP", "target": 0.0, "reason": "agent: Negative 5d momentum, low volatility; exit long position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "PFE", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "PG", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "PM", "target": 1.0, "reason": "agent: Positive 5d momentum and low volatility justify maintaining long.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "QCOM", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downside; short from flat.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "SBUX", "target": 0.0, "reason": "agent: Negative 5-day momentum triggers exit from long; flatten position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "SPY", "target": -1.0, "reason": "agent: Negative momentum signals downside; initiate short from flat.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "T", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding the current long position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "TMO", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downside bias; initiate short position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "TSLA", "target": 1.0, "reason": "agent: Slightly positive momentum supports holding existing long position", "status": "ok"}
+{"date": "2026-11-17", "symbol": "TXN", "target": -1.0, "reason": "agent: Negative 5d momentum indicates downside risk; short from flat.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "UNH", "target": 0.0, "reason": "agent: Negative 5d momentum; exit long to avoid further downside.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "UNP", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to avoid further downside.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "V", "target": 0.0, "reason": "agent: Negative 5-day momentum suggests exiting long position.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "VZ", "target": 0.0, "reason": "agent: Negative 5d momentum; exit long to flat.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "WFC", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to avoid further downside risk.", "status": "ok"}
+{"date": "2026-11-17", "symbol": "WMT", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining long position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "AAPL", "target": 0.0, "reason": "agent: Negative 5d momentum; exit long to flat.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "ABBV", "target": 0.0, "reason": "agent: Negative 5-day momentum suggests exiting long position to avoid downside.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "ABT", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "ADBE", "target": -1.0, "reason": "agent: Negative 5-day momentum suggests downside; short ADBE", "status": "ok"}
+{"date": "2026-11-18", "symbol": "AMD", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downside; short from flat.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "AMGN", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "AMZN", "target": 0.0, "reason": "agent: Positive 5d momentum argues against maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "AVGO", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining the long position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "AXP", "target": -1.0, "reason": "agent: Negative 5d momentum trend favors maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "BA", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "BAC", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "BLK", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "BMY", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "C", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "CAT", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "CMCSA", "target": 1.0, "reason": "agent: Positive 5d momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "COST", "target": 1.0, "reason": "agent: Positive 5-day momentum supports holding current long position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "CRM", "target": -1.0, "reason": "agent: Negative 5d momentum indicates downtrend; short from flat.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "CSCO", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "CVX", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long position to limit downside", "status": "ok"}
+{"date": "2026-11-18", "symbol": "DHR", "target": -1.0, "reason": "agent: Negative momentum trend favors staying short.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "DIS", "target": 1.0, "reason": "agent: Positive 5d momentum; reverse short to long.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "GE", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "GILD", "target": 0.0, "reason": "agent: Slightly negative momentum; stay flat until clearer signal.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "GOOGL", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining existing short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "GS", "target": -1.0, "reason": "agent: Negative momentum trend favors staying short.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "HD", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "HON", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "IBM", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "INTC", "target": -1.0, "reason": "agent: Negative 5d momentum trend favors staying short.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "JNJ", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downside risk; short JNJ.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "JPM", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "KO", "target": 1.0, "reason": "agent: Positive momentum and low volatility support holding long position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "LIN", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "LLY", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downside; short from flat.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "LOW", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downside; short from flat.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "MA", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downside bias; short from flat.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "MCD", "target": -1.0, "reason": "agent: Negative 5d momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "MDT", "target": 0.0, "reason": "agent: Momentum turned negative; exit long to avoid further downside.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "META", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "MRK", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "MS", "target": -1.0, "reason": "agent: Negative 5d momentum trend favors maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "MSFT", "target": -1.0, "reason": "agent: Negative 5d momentum favors maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "NFLX", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "NKE", "target": -1.0, "reason": "agent: Negative 5d momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "NOW", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "NVDA", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "ORCL", "target": -1.0, "reason": "agent: Negative 5d momentum trend favors staying short.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "PEP", "target": -1.0, "reason": "agent: Negative 5-day momentum signals short; currently flat.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "PFE", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining current short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "PG", "target": 1.0, "reason": "agent: Positive 5-day momentum supports staying long.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "PM", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "QCOM", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "SBUX", "target": 0.0, "reason": "agent: Slightly negative momentum insufficient; remain flat until clearer signal.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "SPY", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "T", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to flat.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "TMO", "target": -1.0, "reason": "agent: Negative 5d momentum trend favors staying short.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "TSLA", "target": 0.0, "reason": "agent: Negative 5-day momentum; reduce long exposure to flat.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "TXN", "target": -1.0, "reason": "agent: Negative 5d momentum trend favors maintaining short position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "UNH", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downward trend; initiate short.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "UNP", "target": 0.0, "reason": "agent: Weak negative momentum insufficient to enter; stay flat.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "V", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates bearish bias; short from flat.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "VZ", "target": 0.0, "reason": "agent: Slightly negative momentum, low volatility; no edge to enter.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "WFC", "target": -1.0, "reason": "agent: Negative 5-day momentum signals downside; short from flat position.", "status": "ok"}
+{"date": "2026-11-18", "symbol": "WMT", "target": 1.0, "reason": "agent: Positive 5d momentum supports holding the long position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "AAPL", "target": -1.0, "reason": "agent: Negative 5d momentum indicates downside risk; short from flat.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "ABBV", "target": -1.0, "reason": "agent: Negative 5-day momentum with low volatility supports short bias.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "ABT", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "ADBE", "target": -1.0, "reason": "agent: Negative 5-day momentum trend favors staying short.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "AMD", "target": -1.0, "reason": "agent: Negative 5d momentum supports holding existing short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "AMGN", "target": -1.0, "reason": "agent: Negative 5-day momentum favors maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "AMZN", "target": -1.0, "reason": "agent: Negative 5-day momentum signals short.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "AVGO", "target": 0.0, "reason": "agent: Negative 5-day momentum; exit long to avoid further downside.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "AXP", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "BA", "target": -1.0, "reason": "agent: Negative 5d momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "BAC", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "BLK", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "BMY", "target": -1.0, "reason": "agent: Negative 5d momentum favors maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "C", "target": -1.0, "reason": "agent: Negative 5d momentum trend favors staying short.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "CAT", "target": -1.0, "reason": "agent: Negative 5d momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "CMCSA", "target": 1.0, "reason": "agent: Weak positive momentum; hold existing long exposure.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "COST", "target": 1.0, "reason": "agent: Weak positive momentum and low volatility support holding long.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "CRM", "target": -1.0, "reason": "agent: Bearish 5-day momentum; hold short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "CSCO", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "CVX", "target": -1.0, "reason": "agent: 5-day momentum is negative; short CVX to capitalize on downtrend.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "DHR", "target": -1.0, "reason": "agent: Negative 5d momentum; hold existing short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "DIS", "target": 1.0, "reason": "agent: Positive 5-day momentum supports maintaining current long position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "GE", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "GILD", "target": 0.0, "reason": "agent: Weak 5d momentum; no clear signal, stay flat.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "GOOGL", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "GS", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "HD", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining current short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "HON", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "IBM", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "INTC", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "JNJ", "target": -1.0, "reason": "agent: Negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "JPM", "target": -1.0, "reason": "agent: Negative 5-day momentum trend favors staying short.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "KO", "target": 0.0, "reason": "agent: Negative 5-day momentum; reduce long exposure to flat.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "LIN", "target": -1.0, "reason": "agent: Negative 5d momentum trend supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "LLY", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "LOW", "target": -1.0, "reason": "agent: Negative 5d momentum supports holding existing short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "MA", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "MCD", "target": -1.0, "reason": "agent: Slightly negative 5-day momentum; maintain short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "MDT", "target": 0.0, "reason": "agent: Weak negative momentum insufficient for entry; stay flat.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "META", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "MRK", "target": -1.0, "reason": "agent: Negative 5-day momentum favors staying short.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "MS", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining existing short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "MSFT", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "NFLX", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "NKE", "target": -1.0, "reason": "agent: Downtrend persists; hold short on negative momentum.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "NOW", "target": -1.0, "reason": "agent: Bearish momentum persists; hold existing short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "NVDA", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "ORCL", "target": -1.0, "reason": "agent: Negative 5d momentum favors maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "PEP", "target": -1.0, "reason": "agent: Negative 5d momentum; maintain existing short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "PFE", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining current short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "PG", "target": 1.0, "reason": "agent: Momentum near zero; hold existing long position", "status": "ok"}
+{"date": "2026-11-19", "symbol": "PM", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downward trend; short from flat position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "QCOM", "target": -1.0, "reason": "agent: Negative 5-day momentum supports holding short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "SBUX", "target": -1.0, "reason": "agent: Negative 5-day momentum suggests continued decline; short SBUX.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "SPY", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "T", "target": -1.0, "reason": "agent: Negative 5-day momentum; initiate short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "TMO", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "TSLA", "target": -1.0, "reason": "agent: Negative 5-day momentum; short from flat.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "TXN", "target": -1.0, "reason": "agent: Negative 5d momentum supports maintaining existing short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "UNH", "target": -1.0, "reason": "agent: Strong negative momentum; hold short to capture further downside.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "UNP", "target": -1.0, "reason": "agent: Negative 5-day momentum indicates downtrend; short from flat position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "V", "target": -1.0, "reason": "agent: Negative 5-day momentum supports maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "VZ", "target": -1.0, "reason": "agent: Negative 5-day momentum warrants short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "WFC", "target": -1.0, "reason": "agent: Negative 5d momentum favors maintaining short position.", "status": "ok"}
+{"date": "2026-11-19", "symbol": "WMT", "target": 1.0, "reason": "agent: Momentum flat within noise; hold existing long position", "status": "ok"}
