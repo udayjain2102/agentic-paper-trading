@@ -1,23 +1,25 @@
 # Earnings 8-K drift — design and pass bar
 
-Date: 2026-12-03. Status: **draft bar v2, not picked.** Proposed by Codex
+Date: 2026-12-03. Status: **draft bar v3, not picked.** Proposed by Codex
 2026-12-03; bar drafted by Claude (rnd-team step 1), revised after Codex gate
-1 (FAIL on v1; objections and responses in `.agents/tasks/rnd-new-bars.md`).
+1 (FAIL on v1 and on v2; objections and responses in
+`.agents/tasks/rnd-new-bars.md`). v3 has not been reviewed.
 Not on `docs/ideas.md`.
 
 ## Hypothesis
 
 After a large cap files its earnings 8-K, its price keeps moving for some
-weeks in the direction of the reaction around the filing (post-earnings
-drift). We have no consensus estimates and no press-release timestamps, so
-the surprise is proxied by the **stock's market-adjusted reaction over the
-two sessions ending at the first close after the 8-K is public**. The claim is
-narrowed to **post-filing drift on a frozen basket of 64 large caps**, not a
-general US large-cap claim.
+weeks in the direction of its move around the filing. We have no consensus
+estimates and no press-release timestamps, so the signal is **defined as the
+filing-window return** (below) and is **not** claimed to measure the earnings
+surprise: when the release precedes the 8-K by more than a session, the
+filing window can carry the opposite sign of the release reaction, and that
+is part of what is being tested. The claim is **post-filing drift on a frozen
+basket of 64 large caps**, not a general US large-cap claim.
 
-Hypothesis: **holding a name for 20 sessions after a positive reaction beats
-holding every reporting name over the same windows, after cost, and beats a
-beta-matched control.**
+Hypothesis: **holding a name for 20 sessions after a positive filing-window
+return earns a positive return net of its beta-matched SPY hedge, after
+cost.**
 
 Prior, stated before any data: the literature finds the drift has shrunk to
 near zero in large, liquid US stocks since the 2000s (e.g. Chordia et al.
@@ -47,24 +49,36 @@ near zero in large, liquid US stocks since the 2000s (e.g. Chordia et al.
 
 ## Sleeves (fixed now, no grid)
 
-- **Signal sleeve:** each event with R > 0 opens a position of 1/64 of NAV at
-  d0+1 open, closed at d0+21 open. Overlapping windows on one symbol extend
-  the hold (union).
-- **All-event sleeve:** same, for every event regardless of R.
-- **Beta-matched control:** the signal sleeve's positions, each paired with a
-  short SPY leg of β_i × the position (β as above), so the residual is the
-  stock-specific drift. Used for the event-level test below; it is an
-  analysis leg, not a tradeable claim.
+- **Sizing (no borrowing):** each position is bought with 1/64 of the
+  sleeve's *starting* capital; gains are not reinvested and returns are
+  measured on starting capital. With at most one position per symbol (union
+  rule), at most 64 are open, so cash never goes negative before fees; the
+  replay asserts the cash ledger reconciles.
+- **Signal sleeve:** each event with R > 0 opens a position at d0+1 open,
+  closed at d0+21 open. Overlapping windows on one symbol extend the hold
+  (union).
+- **Hedged signal sleeve:** the signal sleeve's actual holdings, each paired
+  with a short SPY position of β_i × its entry notional, opened and closed at
+  the same opens, 7 bp per side on both legs. Its daily P&L is the residual
+  drift net of cost. This is the primary series.
+- **All-event sleeve:** same as the signal sleeve for every event regardless
+  of R. Reported only.
+- Missing execution prices: a missing entry open drops the event (counted);
+  a missing exit open exits at the next available open, P&L to that price,
+  logged. If more than 1% of confirmation events have a missing entry or exit
+  open, the result is inconclusive.
 - Scoring: one holdings-and-cash replay per sleeve. Old holdings earn close →
-  next open, new holdings earn open → close; 7 bp per side on traded
-  notional; no rebalancing between entries and exits (weights drift).
+  next open, new holdings earn open → close; cost on traded notional; no
+  rebalancing between entries and exits.
   `backtest.net_returns(fill="next_open")` is **not** used (it drops the
   overnight gap on exits, gate 1). P&L dated by realisation session; drawdown
   includes opening NAV.
 - Synthetic tests before any scored run: next-open entry; exit at the d0+21
   open earning the overnight gap; both fees; an early-close day moving d0; a
   UTC acceptance at 19:05Z (15:05 ET) staying on its own session; a missing
-  ticker bar not shifting the window.
+  ticker bar not shifting the window; 32 positions doubling before 32 more
+  entries (cash must reconcile, no borrowing); a missing entry open and a
+  missing exit open ($110 close, $90 next open).
 
 ## Pass bar
 
@@ -76,23 +90,26 @@ figures are survivor-conditional screening. Confirmation claims are about this
 cohort only; a name that leaves during confirmation is carried to its actual
 terminal proceeds.
 
-**Primary metric (all three must hold).**
-1. Sharpe(signal sleeve) − Sharpe(all-event sleeve) on common realisation
-   dates; 95% two-sided CI from a paired circular block bootstrap (21-session
-   blocks, 2000 draws, seed 0, ≥ 10 blocks); CI lower bound > 0.
-2. Event level: mean 20-session **beta-adjusted** return (stock minus β ×
-   SPY, open d0+1 → open d0+21, net of 14 bp) for R > 0 events minus R < 0
-   events; 95% CI from a bootstrap that resamples **calendar weeks of d0**
-   with all their events and overlapping windows together (so adjacent-session
-   entries across a month boundary stay in one draw); lower bound > 0.
-3. Signal sleeve's own Sharpe 95% CI lower bound > 0 and cumulative net
-   return > 0 (an after-cost edge, not "less bad than the benchmark").
+**Primary metric (both must hold).**
+1. The **hedged signal sleeve**'s annualised Sharpe at **15 bp per side**
+   (both legs), 95% two-sided CI from a circular block bootstrap of its daily
+   P&L (21-session blocks, 2000 draws, seed 0, ≥ 10 blocks): lower bound > 0.
+   Resampling daily P&L in time blocks keeps overlapping windows (a Friday and
+   a Monday entry share 19 sessions) in the same draws. Before scoring, the
+   build checks coverage is near 95% on simulated zero-drift data with
+   clustered filings and overlapping 20-session holds, and records it.
+2. Hedged signal sleeve cumulative net return at 15 bp per side > 0.
 
-Reported, not criteria: SPY over the same days; signal sleeve at 15 bp per
-side (a fail there is a Warning).
+The 15 bp line is the binding hurdle (no opening-auction cost evidence at
+paper size exists to justify 7 bp for this sleeve). Reported, not criteria:
+everything at 7 bp; the unhedged signal sleeve; the all-event sleeve and
+Sharpe(signal) − Sharpe(all-event); the event-level R > 0 minus R < 0 spread;
+SPY. A worked example that must fail the bar: selected events −20 bp after
+hedge, rejected −150 bp, market +100 bp (spread +130 bp, unhedged +80 bp,
+hedged −20 bp → fails line 2).
 
-**Costs.** 7 bp per side at the open, paper-scale notional (standing
-assumption, not validated against auction data here).
+**Costs.** Binding: 15 bp per side at the open on both legs. 7 bp per side
+(the forward records' standing assumption) reported alongside.
 
 **Multiplicity.** One rule, one horizon, one threshold (sign of R), one
 reaction window, declared here. Related on the same events: `text_signal`
@@ -115,10 +132,10 @@ are dropped. Earlier bars may be used for β and reaction warm-up.
   timestamp L. Reported, not confirmation: the locked mean-reversion preset
   was selected on prices from 2025-06-02, and the forward records watch them.
 - *Confirmation:* events accepted after L (UTC, recorded in this file's
-  commit when picked), with full windows closed by the judge date J. J is
-  fixed at pick time as the first date giving **≥ 500 confirmation events**
-  (about two years). Scored once, retrospectively from caches; nothing on the
-  daily path. Fewer than 500 events at J → inconclusive.
+  commit when picked) whose full windows close by the judge date
+  **J = L + 2 calendar years**, a fixed date. Scored once on J,
+  retrospectively from caches; nothing on the daily path. Fewer than 500
+  completed events at J → inconclusive; J never moves.
 
 **Who has already seen each data window.**
 
@@ -133,11 +150,13 @@ are dropped. Earlier bars may be used for β and reaction warm-up.
 
 **Power.** Draft arithmetic only. Per-event SD of 20-session beta-adjusted
 returns ≈ 7% (assumed). With 500 balanced independent events the spread's SE
-≈ 0.63%; an observed spread of ≈ 1.23% clears the bar, a true 1.2% passes
+≈ 0.63%; an observed spread of ≈ 1.23% clears a 95% bar, a true 1.2% passes
 about half the time, and 80% power needs a true spread ≈ 1.75% per 20
-sessions — before season clustering and the two other primary lines, which
-lower joint power further. Published large-cap drift is below that. **Even
-at 500 events this is a pilot sized for a large effect only.**
+sessions. The v3 primary is one-sided (R > 0 events only, hedged, at 15 bp),
+so on ~250 selected events its SE is ≈ 7%/√250 ≈ 0.44% and 80% power needs a
+true hedged drift ≈ 1.25% per 20 sessions plus 30 bp of round-trip cost on
+two legs — before season clustering. Published large-cap drift is below that.
+**This is a pilot sized for a large effect only.**
 
 **Data preconditions (build checks and records before any scored run).**
 - Timestamps: verify the UTC reading on ≥ 20 earnings 8-Ks across 2005–2025
@@ -156,8 +175,9 @@ printed count with a label in June. Relayed via the tracker, not changed here.
 ## Warnings that travel
 
 - 2026-12-03 · fixed cohort = survivorship-conditional; delisted names missing.
-- 2026-12-03 · no press-release timestamps; the reaction is anchored to the
-  8-K plus one prior session.
+- 2026-12-03 · no press-release timestamps; the signal is the filing-window
+  return, not an earnings-surprise measure, and can disagree in sign with the
+  release reaction when the 8-K lags.
 - 2026-12-03 · events 2022-01 → 2025-05 embargoed for `text_signal`.
 - 2026-12-03 · literature prior is ≈ 0 drift in large caps; confirmation sized
   for a large effect only.

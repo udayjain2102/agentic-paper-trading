@@ -8,7 +8,9 @@ NVIDIA calls. The owner picks which idea (if any) is queued.
 |---|---|
 | 1. Bars drafted (v1) | commit `63f2b088` |
 | 2. Codex gate 1 on v1 | three runs, `codex-companion.mjs task --prompt-file`, review only; `git status` clean after |
-| Bars revised (v2) | this commit; each objection below marked accepted / partial / rejected |
+| Bars revised (v2) | commit `56f4d4ab`; each objection below marked accepted / partial / rejected |
+| Codex gate 1 round 2, earnings v2 only | FAIL: 6 of 10 closed, 4 open, 3 new; `git status` clean after |
+| Earnings v3 | this commit; not re-reviewed |
 
 Gate-1 verdicts on v1: **all three FAIL.** Codex agreed with the do-not-pick
 recommendations for reversal and 12-1. v2 has not been re-reviewed by Codex
@@ -62,8 +64,23 @@ Also from this run, for the `text_signal` owner (not changed here): Stage B's
 hold-out builds labels before its end-date filter, so a 2025-05-30
 after-close filing can appear in the printed count. Not verified by Claude.
 
-Status: **open** — #2 residual (release-timing risk) and #8 (cost not
-validated at size). v2 not re-reviewed.
+### Round 2 (Codex on v2): FAIL
+
+Closed: #1, #3, #4, #5, #6, #10.
+
+| # | Still open / new (Codex) | Sev. | Response in v3 |
+|---|---|---|---|
+| 2 | Release-to-filing lag can flip the sign; a lag count doesn't measure that | B | **Accepted (Codex's option 2).** Signal defined as the filing-window return; the earnings-surprise interpretation is dropped and the sign-disagreement risk is a Warning. |
+| 7 | Beta can still drive a pass (−20 bp hedged selected, −150 bp rejected, +100 bp market) | B | **Accepted.** Primary is now the hedged signal sleeve on its actual holdings and dates; that example fails line 2 (worked into the spec). |
+| 8 | Strategy can pass at 7 bp and lose at 15 bp | B | **Accepted.** 15 bp per side on both legs is binding; 7 bp reported. |
+| 9 | Week resampling still splits overlapping windows | B | **Accepted.** Circular 21-session block bootstrap of the daily hedged P&L, with a required coverage check on simulated clustered, overlapping zero-drift data. |
+| new | Judge date defined two ways | B | **Accepted.** J = L + 2 calendar years, fixed; < 500 completed events → inconclusive. |
+| new | NAV-based entries can need borrowing | B | **Accepted.** Each position = 1/64 of starting capital, no reinvestment; max 64 open ⇒ no borrowing; cash-ledger assertion and the 32-doubling test. |
+| new | Missing entry/exit open leaves P&L undefined | B | **Accepted.** Missing entry → event dropped; missing exit → next available open, logged; > 1% affected → inconclusive; both cases tested. |
+
+Status: **v3 not re-reviewed; gate 1 not passed.** Every round-2 objection
+is accepted in v3, so nothing Claude rejected is left open. Gate 1 passes
+only after Codex reviews v3.
 
 ## Idea 3 — 12-1 relative strength: FAIL (v1)
 
