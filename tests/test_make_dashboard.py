@@ -65,15 +65,27 @@ def _privacy_fixture(tmp_path: Path) -> Path:
     return journal
 
 
-def test_public_build_contains_no_private_markers(tmp_path):
+def test_public_build_contains_no_private_markers(tmp_path, monkeypatch):
     mod = _mod()
     journal = _privacy_fixture(tmp_path)
+    path_open = Path.open
+    private_reads = []
+
+    def public_open(path, *args, **kwargs):
+        if path.name in {"decisions.jsonl", "agent_memory.md",
+                         "paper_orders.jsonl", "paper_account.json"}:
+            private_reads.append(path.name)
+            raise AssertionError(path.name)
+        return path_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", public_open)
     out = tmp_path / "public.html"
     assert mod.main(["--journal-dir", str(journal),
                      "--data-dir", str(tmp_path / "no-data"),
                      "--bars-yaml", str(tmp_path / "no-bars.yaml"),
                      "--experiments", str(tmp_path / "no-ledger.jsonl"),
                      "--out", str(out)]) == 0
+    assert not private_reads
     html = out.read_text()
     for marker in ("MARKER_MEMORY_XYZ", "MARKER_REASON_QRS",
                    "MARKER_ORDER_TUV", "MARKER_ACCT_WXY"):
@@ -114,6 +126,7 @@ def test_record_stats_days_cum_maxdd(tmp_path):
     assert st["totalReturn"] == pytest.approx(1.10 * 0.95 * 1.02 * 1.01 - 1)
     # equity: 1.10 -> 1.045 -> 1.0659 -> 1.076559 ; max dd at 1.045/1.10-1
     assert st["maxDrawdown"] == pytest.approx(1.045 / 1.10 - 1)
+    assert st["drawdownTrough"] == "2026-01-06"
     assert st["sharpeCi"] is None          # < 20 days: no CI
     assert (st["start"], st["end"]) == ("2026-01-05", "2026-01-08")
 
@@ -141,27 +154,62 @@ def test_excluded_rate_window_and_failed_day(tmp_path):
     rows_b = [(f"2026-01-0{d_}", 0.0, "ok") for d_ in (5, 6, 7, 8, 9)]
     _write_pos(d, "AAA", rows_a)
     _write_pos(d, "BBB", rows_b)
-    ex = mod._excluded_rate(d)
+    detail = mod._record_dates(d, mod._record_stats(d), tmp_path / "data", True)
+    ex = mod._excluded_rate(detail)
     # window 01-05..01-09: 5 candidate days. 01-08 is failed AND its successor
     # 01-09 is held out (the scorer's successor rule), even though AAA's row
     # there is ok -> 2/5 excluded, not 1/5.
-    assert ex == {"candidate": 5, "excluded": 2, "rate": pytest.approx(0.4)}
+    assert ex == {"candidate": 5, "excluded": 2, "rate": pytest.approx(0.4),
+                  "lastPos": "2026-01-09"}
 
 
 def test_excluded_rate_counts_trailing_failures(tmp_path):
-    """Regression: failures after the last scored day still count. The window
-    ends at the last non-legacy pos row, not the last returns.csv day."""
     mod = _mod()
-    d = tmp_path / "agent"
+    journal = tmp_path / "journal"
+    d = journal / "forward" / "agent"
     _write_returns(d, [(f"2026-01-0{n}", 0.0) for n in (5, 6, 7)])
     _write_pos(d, "AAA",
                [(f"2026-01-0{n}", 0.0, "ok") for n in (5, 6, 7)]
                + [("2026-01-08", 0.0, "failed"), ("2026-01-09", 0.0, "failed")])
     _write_pos(d, "BBB",
                [(f"2026-01-0{n}", 0.0, "ok") for n in (5, 6, 7, 8, 9)])
-    ex = mod._excluded_rate(d)
-    # 5 candidate days (05..09), 08 and 09 excluded -> 2/5, not 0/3.
-    assert ex == {"candidate": 5, "excluded": 2, "rate": pytest.approx(0.4)}
+    spec = next(r for r in mod.RECORDS if r["id"] == "agent")
+    spec.update(judge=date(2026, 1, 30), required_days=20)
+    payload = mod._build(journal, tmp_path / "data", tmp_path / "bars.yaml",
+                         tmp_path / "ledger.jsonl", date(2026, 1, 12))
+    record = next(r for r in payload["records"] if r["id"] == "agent")
+    ex = record["excluded"]
+    # Both failures count in the current rate. Both can still be retried.
+    assert ex == {"candidate": 5, "excluded": 2, "rate": pytest.approx(0.4),
+                  "lastPos": "2026-01-09"}
+    criteria = {c["key"]: c for c in record["criteria"]}
+    assert not criteria["excluded"]["locked"]
+    assert not criteria["days"]["locked"]
+    assert record["projectedDays"] == 20
+
+
+def test_excluded_rate_counts_session_skipped_by_every_symbol(tmp_path):
+    mod = _mod()
+    journal, data = tmp_path / "journal", tmp_path / "data"
+    d = journal / "forward" / "agent"
+    _write_returns(d, [("2026-01-05", 0.0)])
+    rows = [("2026-01-05", 0.0, "ok"), ("2026-01-07", 0.0, "ok")]
+    _write_pos(d, "AAA", rows)
+    _write_pos(d, "BBB", rows)
+    (d / "run.json").write_text(json.dumps({"start": "2026-01-05",
+                                            "symbols": ["AAA", "BBB"]}))
+    data.mkdir()
+    for sym in ("AAA", "BBB"):
+        (data / f"{sym}.csv").write_text(
+            "date\n2026-01-05\n2026-01-06\n2026-01-07\n2026-01-08\n")
+
+    payload = mod._build(journal, data, tmp_path / "bars.yaml",
+                         tmp_path / "ledger.jsonl", date(2026, 1, 8))
+    record = next(r for r in payload["records"] if r["id"] == "agent")
+
+    assert record["excluded"] == {"candidate": 3, "excluded": 2,
+                                  "rate": pytest.approx(2 / 3),
+                                  "lastPos": "2026-01-07"}
 
 
 def test_excluded_rate_none_without_candidates(tmp_path):
@@ -169,15 +217,19 @@ def test_excluded_rate_none_without_candidates(tmp_path):
     d = tmp_path / "agent"
     _write_returns(d, [])
     _write_pos(d, "AAA", [("2026-01-05", 0.0, "legacy")])
-    assert mod._excluded_rate(d) is None
+    def excluded():
+        return mod._excluded_rate(
+            mod._record_dates(d, mod._record_stats(d), tmp_path / "data", True))
+
+    assert excluded() is None
     _write_pos(d, "BBB", [("2026-01-05", 0.0, "ok")])
     # AAA's legacy row shares the day -> status != ok -> the day is excluded,
     # same as the scorer's st != "ok" rule.
-    assert mod._excluded_rate(d) == {"candidate": 1, "excluded": 1,
-                                     "rate": pytest.approx(1.0)}
+    assert excluded() == {"candidate": 1, "excluded": 1,
+                          "rate": pytest.approx(1.0), "lastPos": "2026-01-05"}
     _write_pos(d, "AAA", [("2026-01-05", 0.0, "ok")])
-    assert mod._excluded_rate(d) == {"candidate": 1, "excluded": 0,
-                                     "rate": pytest.approx(0.0)}
+    assert excluded() == {"candidate": 1, "excluded": 0,
+                          "rate": pytest.approx(0.0), "lastPos": "2026-01-05"}
 
 
 def test_criteria_verdicts_on_synthetic(tmp_path):
@@ -188,10 +240,136 @@ def test_criteria_verdicts_on_synthetic(tmp_path):
     spec = next(r for r in mod.RECORDS if r["id"] == "agent")
     st = mod._record_stats(d)
     shared = {("agent", "mean_reversion_real"): {"days": 0, "a": None, "b": None}}
-    crit = {c["key"]: c for c in mod._criteria(spec, st, None, shared)}
+    crit = {c["key"]: c for c in mod._criteria(spec, st, None, shared, 0, 0)}
     assert crit["days"]["ok"] is False                    # 2 < 90
     assert crit["excluded"]["ok"] is None                 # no pos-based rate -> n/a
     assert "sharedRule" not in crit                        # no shared days -> no chip
+
+
+@pytest.mark.parametrize("key,expected", [
+    ("maxdd", True), ("days", True), ("excluded", True),
+    ("cum", False), ("sharpeCi", False), ("sharedRule", False),
+    ("sharedAgent", False),
+])
+def test_only_three_criteria_can_lock(key, expected):
+    from rhagent.bar_lock import locked
+
+    assert locked(key, max_drawdown=-0.0311, days=89, required_days=91,
+                  excluded=10, candidate=99, remaining_bdays=1) is expected
+
+
+def test_lock_boundaries():
+    from rhagent.bar_lock import locked
+
+    assert not locked("maxdd", max_drawdown=0.97 - 1)
+    assert not locked("days", days=89, required_days=90, remaining_bdays=1)
+    assert not locked("excluded", excluded=10, candidate=100, remaining_bdays=1)
+
+
+@pytest.mark.parametrize("second_net", [-0.0311, 0.02])
+def test_overview_answer_uses_last_scored_date_and_cached_spy(tmp_path, second_net):
+    mod = _mod()
+    journal, data = tmp_path / "journal", tmp_path / "data"
+    fwd = journal / "forward"
+    _write_returns(fwd / "mean_reversion_real",
+                   [("2026-11-18", 0.0), ("2026-11-19", second_net)])
+    _write_returns(fwd / "agent",
+                   [("2026-11-18", 0.0), ("2026-11-19", -0.01)])
+    rule = next(r for r in mod.RECORDS if r["id"] == "mean_reversion_real")
+    rule.update(judge=date(2026, 11, 25), required_days=6)
+    today = date(2026, 11, 24)
+
+    def build():
+        return mod._build(journal, data, tmp_path / "bars.yaml",
+                          tmp_path / "results.jsonl", today)
+
+    d = build()
+    record = next(r for r in d["records"] if r["id"] == rule["id"])
+    crit = {c["key"]: c for c in record["criteria"]}
+    # Two scored days plus four weekdays after November 19 can still make six,
+    # though the cache and journal are several days behind the build date.
+    assert not crit["days"]["locked"]
+    html = mod.render(d, None)
+    assert "S&amp;P 500 buy-and-hold" not in html
+
+    data.mkdir()
+    (data / "SPY.csv").write_text(
+        "date,close\n2026-11-17,100\n2026-11-18,102\n2026-11-19,103\n2026-11-20,108\n")
+    d = build()
+    html = mod.render(d, None)
+    assert "S&amp;P 500 buy-and-hold gained 3.00%" in html
+    assert "AI agent lost 1.00% and the rule" in html
+    assert html.index('id="page-overview"') < html.index('class="panel answer"')
+    assert html.index('class="panel answer"') < html.index("Paper-trading records")
+    visible, behind = html.split("<details", 1)
+    for label in ("Hypothesis pipeline", "Ledger", "Activity",
+                  "Excluded-day rate", "GitHub Actions"):
+        assert label not in visible and label in behind.split("</details>", 1)[0]
+    assert "AI agent vs Mean-reversion rule" in html
+    if second_net < 0:
+        assert record["locked"] and crit["maxdd"]["locked"]
+        assert "The mean-reversion rule can no longer pass" in html
+        assert "fell 3.11% from its peak on November 19, beyond the 3% limit" in html
+        assert "Real money stays off the table." in html
+        assert 'class="chip locked">CAN NO LONGER PASS' in html
+        assert "can&#x27;t pass" in html
+    else:
+        assert not record["locked"]
+        assert "No verdict yet." in html
+        assert "The rule is judged on November 25 and so far it gained 2.00% after costs." in html
+        rule_card = html.split('<div class="rec">')[1]
+        assert "AWAITING JUDGMENT" in rule_card and "CAN NO LONGER PASS" not in rule_card
+        assert "on track" in html and "behind" in html
+
+
+def test_market_summary_appears_in_answer_only_when_locked(tmp_path):
+    mod = _mod()
+    journal = tmp_path / "journal"
+    ctx = journal / "forward" / "agent_ctx"
+    _write_returns(ctx, [("2026-11-18", 0.0), ("2026-11-19", 0.0)])
+    _write_pos(ctx, "AAA", [("2026-11-18", 0.0, "ok"), ("2026-11-19", 0.0, "ok"),
+                           ("2026-11-20", 0.0, "failed")])
+    spec = next(r for r in mod.RECORDS if r["id"] == "agent_ctx")
+    spec.update(judge=date(2026, 12, 2), required_days=12)
+
+    def build():
+        return mod._build(journal, tmp_path / "data", tmp_path / "bars.yaml",
+                          tmp_path / "ledger.jsonl", date(2026, 11, 30))
+
+    # Two scored days, the recoverable failure and eight weekdays cannot reach 12.
+    d = build()
+    record = next(r for r in d["records"] if r["id"] == "agent_ctx")
+    assert {c["key"] for c in record["criteria"] if c["locked"]} == {"days"}
+    assert "The AI agent with market summary can no longer pass." in d["answer"]
+    # A legacy row never heals, so by December 1 its 1 / 10 exclusion locks.
+    _write_pos(ctx, "AAA", [("2026-11-18", 0.0, "ok"), ("2026-11-19", 0.0, "ok"),
+                           ("2026-11-20", 0.0, "legacy")])
+    spec.update(judge=date(2026, 12, 1), required_days=9)
+    d = build()
+    record = next(r for r in d["records"] if r["id"] == "agent_ctx")
+    assert {c["key"] for c in record["criteria"] if c["locked"]} == {"excluded"}
+    spec["judge"] = date(2026, 12, 2)
+    assert "market summary" not in build()["answer"]
+
+
+@pytest.mark.parametrize("has_returns", [True, False])
+def test_agent_lock_appears_in_overview_answer(tmp_path, has_returns):
+    mod = _mod()
+    journal = tmp_path / "journal"
+    agent_dir = journal / "forward" / "agent"
+    _write_returns(agent_dir, [("2026-11-30", 0.0)] if has_returns else [])
+    if not has_returns:
+        _write_pos(agent_dir, "AAA", [("2026-11-30", 0.0, "legacy")])
+        (agent_dir / "run.json").write_text(json.dumps({"start": "2026-11-30"}))
+    spec = next(r for r in mod.RECORDS if r["id"] == "agent")
+    spec.update(judge=date(2026, 12, 2), required_days=4)
+
+    d = mod._build(journal, tmp_path / "data", tmp_path / "bars.yaml",
+                   tmp_path / "ledger.jsonl", date(2026, 11, 30))
+
+    agent = next(r for r in d["records"] if r["id"] == "agent")
+    assert agent["locked"]
+    assert "The AI agent can no longer pass." in d["answer"]
 
 
 # ---------------------------------------------------------------------------
@@ -209,7 +387,7 @@ def test_builds_on_empty_journal_missing_bars_and_data(tmp_path):
         "--out", str(out)]) == 0
     html = out.read_text()
     assert "PUBLIC · PAPER ONLY" in html
-    assert "Judged records" in html and "Hypothesis pipeline" in html
+    assert "Paper-trading records" in html and "Hypothesis pipeline" in html
 
 
 def test_bars_yaml_missing_and_malformed(tmp_path):
@@ -446,7 +624,7 @@ def test_criteria_float_tolerance(tmp_path):
     d = tmp_path / "rec"
     _write_returns(d, [("2026-01-05", 0.0), ("2026-01-06", -0.03)])
     st = mod._record_stats(d)
-    crit = {c["key"]: c for c in mod._criteria(spec, st, None, {})}
+    crit = {c["key"]: c for c in mod._criteria(spec, st, None, {}, 0, 0)}
     assert crit["cum"]["ok"] is False          # 0 * 0.97 - 1 = -3% < 0
     assert crit["maxdd"]["ok"] is True         # exactly -3% passes >= -3%
 
@@ -456,7 +634,7 @@ def test_criteria_float_tolerance(tmp_path):
         ("agent_ctx", "mean_reversion_real"): {"days": 2, "a": 0.21, "b": 0.21},
         ("agent_ctx", "agent"): {"days": 2, "a": 0.21, "b": 0.21},
     }
-    crit2 = {c["key"]: c for c in mod._criteria(agent_spec, st2, None, shared)}
+    crit2 = {c["key"]: c for c in mod._criteria(agent_spec, st2, None, shared, 0, 0)}
     assert crit2["sharedRule"]["ok"] is True    # a >= b inclusive
     assert crit2["sharedAgent"]["ok"] is False  # a > b strict: tie fails
 

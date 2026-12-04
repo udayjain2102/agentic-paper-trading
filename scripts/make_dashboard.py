@@ -31,6 +31,9 @@ import yaml
 # src-layout: make the rhagent package importable when run as a script.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from rhagent.bar_lock import (  # noqa: E402
+    EXCLUDED_LIMIT, MAX_DRAWDOWN, date_detail, locked, sessions_left,
+)
 from rhagent.evaluate_robust import bootstrap_sharpe_ci  # noqa: E402
 from rhagent.memory import archive_path, read_memory  # noqa: E402
 
@@ -49,21 +52,22 @@ _EPS = 1e-9
 # below, never hardcoded. mean_reversion is the pinned continuity record: it
 # has no bar and no judgment.
 RECORDS = [
-    {"id": "mean_reversion_real", "label": "Mean reversion · honest basis",
+    {"id": "mean_reversion_real", "label": "Mean-reversion rule (realistic costs)",
      "basis": "7 bp cost · next-open fill",
-     "note": "The honest rule number: real costs and a fill you could actually get.",
+     "note": "Pays 0.07% per trade and trades at the next morning’s opening price.",
      "judge": date(2027, 2, 2), "required_days": 110},
-    {"id": "agent", "label": "Agent",
+    {"id": "agent", "label": "AI agent",
      "basis": "config cost · config fill",
      "note": "A language model picks long, short or flat for each stock on a fixed list every day.",
      "judge": date(2027, 2, 2), "required_days": 90},
-    {"id": "agent_ctx", "label": "Agent + market context",
+    {"id": "agent_ctx", "label": "AI agent with market summary",
      "basis": "config cost · config fill",
-     "note": "The same agent, also shown a market-context block (SPY moves, breadth, momentum rank).",
+     "note": "The same agent also sees how the S&P 500 moved, how widely stocks rose or fell, "
+             "and which stocks have been trending most strongly.",
      "judge": date(2027, 3, 2), "required_days": 90},
-    {"id": "mean_reversion", "label": "Mean reversion · pinned basis",
+    {"id": "mean_reversion", "label": "Mean-reversion rule (old flattering fills, not judged)",
      "basis": "1 bp cost · close fill",
-     "note": "Flattering fills, kept only for continuity with older numbers. No bar; not judged.",
+     "note": "Pays 0.01% per trade and uses the same day’s closing price.",
      "judge": None, "required_days": None},
 ]
 
@@ -145,20 +149,22 @@ def _cum(net: pd.Series) -> float | None:
     return float((1 + net).prod() - 1)
 
 
-def _max_drawdown(net: pd.Series) -> float | None:
-    if not len(net):
-        return None
+def _max_drawdown(net: pd.Series) -> tuple[float | None, str | None]:
     eq = (1 + net).cumprod()
-    return float((eq / eq.cummax() - 1).min())
+    dd = (eq / eq.cummax() - 1).dropna()
+    if dd.empty:
+        return None, None
+    return float(dd.min()), dd.idxmin().date().isoformat()
 
 
 def _record_stats(eval_dir: Path) -> dict:
     net = _load_returns(eval_dir)
     ci = bootstrap_sharpe_ci(net) if len(net) else (None, None)
+    dd, trough = _max_drawdown(net)
     return {"net": net, "days": int(len(net)),
             "start": str(net.index[0].date()) if len(net) else None,
             "end": str(net.index[-1].date()) if len(net) else None,
-            "totalReturn": _cum(net), "maxDrawdown": _max_drawdown(net),
+            "totalReturn": _cum(net), "maxDrawdown": dd, "drawdownTrough": trough,
             "sharpeCi": [ci[0], ci[1]] if ci[0] is not None else None}
 
 
@@ -172,114 +178,80 @@ def _shared(a: pd.Series, b: pd.Series) -> dict:
             "b": _cum(both["b"]) if len(both) else None}
 
 
-def _excluded_rate(eval_dir: Path) -> dict | None:
-    """Share of candidate days the forward scorer held out of the net series.
+def _record_dates(eval_dir: Path, stats: dict, data_dir: Path, agent: bool) -> dict:
+    path = eval_dir / "run.json"
+    run = json.loads(path.read_text()) if path.exists() else {}
+    return date_detail(eval_dir, run, stats["net"], data_dir=data_dir, agent=agent)
 
-    Mirrors rhagent.forward's exclusion + successor rules, computed from the
-    pos_*.csv files alone:
-      * window: [first day any symbol has a non-legacy row,
-                 last potentially scorable session -- the newest non-legacy
-                 pos row, so trailing failures after the last scored day
-                 still count]. The seeded/legacy prefix is not candidate.
-      * candidate day: a session in the window where at least one symbol has
-                 a non-legacy row. (Blank status cells read as 'legacy'; blank
-                 pos cells are undecided dates, i.e. pending.)
-      * excluded day: a candidate day where ANY symbol's status is not 'ok'
-                 (the scorer drops a day when any leg's verdict is missing),
-                 OR the day is the successor of a pending date -- pending =
-                 status 'failed' or a missing pos -- on that symbol's own row
-                 index. The scorer holds the session after a failure out too,
-                 because its P&L is computed against a position the retry will
-                 change. A skipped date leaves no row, so the successor is
-                 approximated as the next row date on that symbol's file.
-    Returns {"candidate": n, "excluded": m, "rate": r} or None when there are
-    no candidate days.
-    """
-    frames = []
-    lo = hi = None
-    for f in sorted(eval_dir.glob("pos_*.csv")):
-        try:
-            df = pd.read_csv(f, parse_dates=["date"])
-        except Exception:  # noqa: BLE001
-            continue
-        if "status" not in df:
-            df["status"] = "legacy"
-        df["status"] = df["status"].fillna("legacy")
-        df["pos"] = (pd.to_numeric(df["pos"], errors="coerce")
-                     if "pos" in df else float("nan"))
-        frames.append(df)
-        nl = df.loc[df["status"] != "legacy", "date"]
-        if len(nl):
-            lo = nl.min() if lo is None else min(lo, nl.min())
-            hi = nl.max() if hi is None else max(hi, nl.max())
-    if lo is None:
+
+def _excluded_rate(detail: dict | None) -> dict | None:
+    if not detail or not detail["den"]:
         return None
-    per_date: dict = {}
-    successors = set()
-    for df in frames:
-        df = df[(df["date"] >= lo) & (df["date"] <= hi)]
-        pending = sorted(set(df.loc[(df["status"] == "failed")
-                                    | df["pos"].isna(), "date"]))
-        own_dates = sorted(set(df["date"]))
-        for p in pending:  # next session on THIS symbol's own index
-            later = [d for d in own_dates if d > p]
-            if later:
-                successors.add(later[0])
-        for d, st in zip(df["date"], df["status"]):
-            per_date.setdefault(d, []).append(st)
-    cand = {d for d, sts in per_date.items() if any(s != "legacy" for s in sts)}
-    if not cand:
-        return None
-    excluded = {d for d in cand
-                if d in successors or any(s != "ok" for s in per_date[d])}
-    return {"candidate": len(cand), "excluded": len(excluded),
-            "rate": len(excluded) / len(cand)}
+    num, den = detail["num"], detail["den"]
+    return {"candidate": den, "excluded": num, "rate": num / den,
+            "lastPos": detail["last_pos"].date().isoformat()}
 
 
-def _criteria(spec: dict, stats: dict, excluded, shared_map) -> list[dict]:
-    """The bar's pass/fail checks, evaluated provisionally (judgment is future)."""
+def _drawdown_reason(dd: float, trough: str) -> str:
+    return f"fell {abs(dd):.2%} from its peak on {trough}, beyond the {abs(MAX_DRAWDOWN):.0%} limit"
+
+
+def _criteria(spec: dict, stats: dict, detail, shared_map,
+              remaining: int | None, reachable: int) -> list[dict]:
+    """The bar's provisional checks and any irreversible failures."""
     rid = spec["id"]
     out = []
 
-    def chip(key, label, value, ok):
-        out.append({"key": key, "label": label, "value": value, "ok": ok})
+    def chip(key, label, value, ok, *, reason="", title=""):
+        out.append({"key": key, "label": label, "value": value, "ok": ok,
+                    "locked": bool(reason), "reason": reason, "title": title})
 
-    if not len(stats["net"]):
-        return out
     days, ret, dd = stats["days"], stats["totalReturn"], stats["maxDrawdown"]
-    if spec["required_days"]:
-        chip("days", f"scored days >= {spec['required_days']}",
-             f"{days}", days >= spec["required_days"])
-    if rid == "mean_reversion_real":
-        chip("cum", "cumulative net > 0", _pct(ret),
-             ret is not None and ret > _EPS)
-        ci = stats["sharpeCi"]
-        if ci:
-            chip("sharpeCi", "Sharpe 95% CI lower bound > 0",
-                 f"[{ci[0]:.2f}, {ci[1]:.2f}]", ci[0] > _EPS)
+    if days:
+        required = spec["required_days"]
+        if required:
+            days_locked = remaining is not None and locked(
+                "days", days=days, required_days=required, remaining_bdays=remaining + reachable)
+            chip("days", f"At least {required} scored days", f"{days}", days >= required,
+                 reason=f"can reach only {days + remaining + reachable} of {required} scored days"
+                 if days_locked else "")
+        if rid == "mean_reversion_real":
+            chip("cum", "Gain after trading costs", _pct(ret),
+                 ret is not None and ret > _EPS)
+            ci = stats["sharpeCi"]
+            chip("sharpeCi", "Evidence of gains after accounting for risk",
+                 f"[{ci[0]:.2f}, {ci[1]:.2f}]" if ci else "—", ci[0] > _EPS if ci else None,
+                 title="The lower end of the bootstrap 95% confidence interval for Sharpe must be above zero.")
+            dd_locked = locked("maxdd", max_drawdown=dd)
+            chip("maxdd", f"Biggest fall from a peak: {abs(MAX_DRAWDOWN):.0%} limit", _pct(dd),
+                 None if dd is None else not dd_locked,
+                 reason=_drawdown_reason(dd, stats["drawdownTrough"]) if dd_locked else "")
         else:
-            chip("sharpeCi", "Sharpe 95% CI lower bound > 0", "—", None)
-        chip("maxdd", "max drawdown >= -3%", _pct(dd, 2),
-             dd is not None and dd >= -0.03 - _EPS)
-    else:
-        chip("cum", "cumulative net", _pct(ret), None)
-        chip("maxdd", "max drawdown", _pct(dd, 2), None)
+            chip("cum", "Return after trading costs", _pct(ret), None)
+            chip("maxdd", "Biggest fall from a peak", _pct(dd), None)
     if rid in AGENT_RECORDS:
-        ex = excluded or {}
-        chip("excluded", "candidate days excluded < 10%",
+        ex = _excluded_rate(detail)
+        if not days and not ex:
+            return out
+        ex_locked = ex and remaining is not None and locked(
+            "excluded", excluded=len(detail["permanent"]),
+            candidate=ex["candidate"], remaining_bdays=remaining)
+        chip("excluded", f"Fewer than {EXCLUDED_LIMIT:.0%} of days skipped",
              (f"{ex['rate'] * 100:.1f}% ({ex['excluded']}/{ex['candidate']})"
               if ex else "—"),
-             (ex["rate"] < 0.10 - _EPS) if ex else None)
+             (ex["rate"] < EXCLUDED_LIMIT - _EPS) if ex else None,
+             reason=f"at least {EXCLUDED_LIMIT:.0%} of days will still be skipped"
+             if ex_locked else "")
         ref = shared_map.get((rid, "mean_reversion_real"))
         if ref and ref["days"]:
-            chip("sharedRule", "vs mean_reversion_real on shared days",
+            chip("sharedRule", "Match or beat the mean-reversion rule on shared days",
                  f"{_pct(ref['a'])} vs {_pct(ref['b'])} ({ref['days']}d)",
                  (ref["a"] >= ref["b"] - _EPS)
                  if ref["a"] is not None and ref["b"] is not None else None)
         if rid == "agent_ctx":
             ref2 = shared_map.get(("agent_ctx", "agent"))
             if ref2 and ref2["days"]:
-                chip("sharedAgent", "vs agent on shared days (must be above)",
+                chip("sharedAgent", "Beat the AI agent on shared days",
                      f"{_pct(ref2['a'])} vs {_pct(ref2['b'])} ({ref2['days']}d)",
                      (ref2["a"] > ref2["b"] + _EPS)
                      if ref2["a"] is not None and ref2["b"] is not None else None)
@@ -633,7 +605,64 @@ def _memory(journal: Path) -> dict:
 
 def _empty_stats() -> dict:
     return {"net": pd.Series(dtype=float), "days": 0, "start": None, "end": None,
-            "totalReturn": None, "maxDrawdown": None, "sharpeCi": None}
+            "totalReturn": None, "maxDrawdown": None, "drawdownTrough": None,
+            "sharpeCi": None}
+
+
+def _plain_date(day: date, today: date) -> str:
+    return f"{day:%B} {day.day}" + (f", {day.year}" if day.year != today.year else "")
+
+
+def _gain_loss(ret: float) -> str:
+    if abs(ret) < 0.00005:
+        return "broke even"
+    return f"{'gained' if ret > 0 else 'lost'} {abs(ret):.2%}"
+
+
+def _overview_answer(records: list, shared_map: dict, today: date) -> str:
+    by_id = {r["id"]: r for r in records}
+    rule = by_id["mean_reversion_real"]
+    st = rule["stats"]
+    if rule["locked"]:
+        failures = {c["key"]: c["reason"] for c in rule["criteria"] if c["locked"]}
+        if "maxdd" in failures:
+            trough = _plain_date(date.fromisoformat(st["drawdownTrough"]), today)
+            reason = "it " + _drawdown_reason(st["maxDrawdown"], trough)
+        else:
+            reason = "it " + failures["days"]
+        answer = f"The mean-reversion rule can no longer pass because {reason}. Real money stays off the table."
+    else:
+        answer = f"No verdict yet. The rule is judged on {_plain_date(rule['judge'], today)}"
+        ret = st["totalReturn"]
+        answer += (f" and so far it {_gain_loss(ret)} after costs." if ret is not None
+                   else ". The rule has no scored days yet.")
+    shared = shared_map[("agent", "mean_reversion_real")]
+    if shared["days"]:
+        days = shared["days"]
+        window = "On the one day both ran" if days == 1 else f"Over the {days} days both ran"
+        answer += (f" {window}, the AI agent {_gain_loss(shared['a'])}"
+                   f" and the rule {_gain_loss(shared['b'])}.")
+    for rid in AGENT_RECORDS:
+        if by_id[rid]["locked"]:
+            answer += f" The {by_id[rid]['label']} can no longer pass."
+    return answer
+
+
+def _spy_comparison(data_dir: Path, stats: dict) -> str:
+    if not stats["start"] or stats["totalReturn"] is None:
+        return ""
+    bars = _symbol_bars(data_dir, "SPY", {})
+    if bars is None or "close" not in bars:
+        return ""
+    closes = bars.set_index("date")["close"]
+    start, end = pd.Timestamp(stats["start"]), pd.Timestamp(stats["end"])
+    prior = closes[closes.index < start]
+    base = _finite(prior.iloc[-1] if len(prior) else closes.get(start))
+    last = _finite(closes.get(end))
+    if base is None or base <= 0 or last is None or last <= 0:
+        return ""
+    return (f"Over the rule’s full scored window, the rule {_gain_loss(stats['totalReturn'])} after costs"
+            f" and S&P 500 buy-and-hold {_gain_loss(last / base - 1)}.")
 
 
 def _build(journal: Path, data_dir: Path, bars_path: Path, ledger_path: Path,
@@ -649,16 +678,15 @@ def _build(journal: Path, data_dir: Path, bars_path: Path, ledger_path: Path,
             return empty
 
     # --- judged records ---
-    stats_map, excluded_map = {}, {}
+    stats_map, date_map = {}, {}
     for spec in RECORDS:
         rid = spec["id"]
         st = safe(f"record:{rid}", lambda s=spec: _record_stats(
             forward_dir / s["id"]), _empty_stats())
         stats_map[rid] = st
-        if rid in AGENT_RECORDS:
-            excluded_map[rid] = safe(f"excluded:{rid}",
-                                     lambda s=spec: _excluded_rate(
-                                         forward_dir / s["id"]), None)
+        if spec["judge"]:
+            date_map[rid] = safe(f"dates:{rid}", lambda: _record_dates(
+                forward_dir / rid, st, data_dir, rid in AGENT_RECORDS), None)
     shared_map = {}
     for a, b in SHARED_PAIRS:
         shared_map[(a, b)] = safe(f"shared:{a}:{b}",
@@ -671,16 +699,26 @@ def _build(journal: Path, data_dir: Path, bars_path: Path, ledger_path: Path,
         st = stats_map[rid]
         judge = spec["judge"]
         to_judge = _bdays_between(today, judge) if judge else None
+        detail = date_map.get(rid)
+        remaining = (safe(f"sessions:{rid}", lambda: sessions_left(detail, st["net"], judge), None)
+                     if judge else None)
+        reachable = sum(d.date() <= judge for d in detail["reachable"]) if detail and judge else 0
+        criteria = safe(f"criteria:{rid}",
+                        lambda: _criteria(spec, st, detail, shared_map, remaining, reachable), [])
+        excluded = (safe(f"excluded:{rid}", lambda: _excluded_rate(detail), None)
+                    if rid in AGENT_RECORDS else None)
         records.append({
             **spec,
             "stats": {k: v for k, v in st.items() if k != "net"},
-            "criteria": safe(f"criteria:{rid}",
-                             lambda s=spec, st=st: _criteria(
-                                 s, st, excluded_map.get(s["id"]), shared_map), []),
-            "excluded": excluded_map.get(rid),
+            "criteria": criteria,
+            "locked": any(c["locked"] for c in criteria),
+            "excluded": excluded,
             "toJudgment": to_judge,
-            "projectedDays": (st["days"] + to_judge) if to_judge is not None else None,
+            "projectedDays": st["days"] + remaining + reachable if remaining is not None else None,
         })
+    answer = safe("answer", lambda: _overview_answer(records, shared_map, today),
+                  "The verdict is unavailable.")
+    benchmark = safe("benchmark", lambda: _spy_comparison(data_dir, stats_map["mean_reversion_real"]), "")
 
     # --- staleness banner ---
     last_scored = max((r["stats"]["end"] for r in records if r["stats"]["end"]),
@@ -699,6 +737,7 @@ def _build(journal: Path, data_dir: Path, bars_path: Path, ledger_path: Path,
     shared_disp = [{"a": a, "b": b, "days": m["days"], "aRet": m["a"],
                     "bRet": m["b"]} for (a, b), m in shared_map.items()]
     return {"today": today.isoformat(), "records": records,
+            "answer": answer, "benchmark": benchmark,
             "lastScored": last_scored, "dataThrough": data_through.isoformat()
             if data_through else None,
             "sessionsBehind": behind, "stale": bool(behind is not None and behind > 2),
@@ -758,6 +797,11 @@ border-radius:6px;padding:10px 16px;font-size:12.5px;color:var(--sec)}
 .stale b{color:var(--fg);font-weight:600}
 section.panel{background:var(--panel);border:1px solid var(--line);
 border-radius:6px;padding:22px 24px;margin-top:22px}
+.panel.answer{border-left:2px solid var(--acc)}
+.answer p{margin:0;line-height:1.6}
+.answer p+p{margin-top:8px;color:var(--sec)}
+.behind{margin-top:24px}
+.behind summary{cursor:pointer;color:var(--sec);font-weight:600}
 .seclabel{font-size:11px;letter-spacing:.15em;text-transform:uppercase;
 color:var(--mut2);font-weight:600;margin:0 0 4px}
 .panel .sub{color:var(--mut);font-size:12.5px;margin:0 0 18px}
@@ -777,6 +821,7 @@ text-transform:uppercase;border:1px solid var(--line2);color:var(--mut);white-sp
 .chip.short{color:var(--bad);border-color:rgba(240,138,120,.4)}
 .chip.unk{color:var(--mut2)}
 .chip.await{color:var(--acc);border-color:rgba(224,180,106,.45)}
+.chip.locked,.crit.locked{color:var(--bad);border-color:var(--bad)}
 .chip.noscore{color:var(--warn);border-color:rgba(240,163,94,.45)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .crit{display:inline-flex;flex-direction:column;gap:2px;padding:6px 10px;
@@ -862,17 +907,23 @@ border-bottom:1px solid var(--line);font-size:12.5px}
 
 def _chip(text: str, kind: str = "") -> str:
     cls = {"met": "met", "short": "short", "unk": "unk", "await": "await",
-           "noscore": "noscore"}.get(kind, "")
+           "noscore": "noscore", "locked": "locked"}.get(kind, "")
     return f'<span class="chip {cls}">{_esc(text)}</span>'
 
 
 def _crit_chip(c: dict) -> str:
     ok = c["ok"]
-    verdict = "" if ok is None else ('<span class="verdict">MET</span>' if ok
-                                   else '<span class="verdict">SHORT</span>')
-    cls = "met" if ok else ("short" if ok is False else "")
-    return (f'<span class="crit {cls}"><span class="k">{_esc(c["label"])}</span>'
-            f'<span class="v">{_esc(c["value"])}</span>{verdict}</span>')
+    if c["locked"]:
+        cls, text = "locked", "can't pass"
+    elif ok is None:
+        cls, text = "", ""
+    else:
+        cls, text = ("met", "on track") if ok else ("short", "behind")
+    verdict = f'<span class="verdict">{_esc(text)}</span>' if text else ""
+    reason = f'<span>{_esc(c["reason"])}</span>' if c["reason"] else ""
+    title = f' title="{_esc(c["title"])}"' if c["title"] else ""
+    return (f'<span class="crit {cls}"{title}><span class="k">{_esc(c["label"])}</span>'
+            f'<span class="v">{_esc(c["value"])}</span>{verdict}{reason}</span>')
 
 
 def _meter(days: int, required: int | None, projected: int | None) -> str:
@@ -896,7 +947,9 @@ def _render_records(records: list) -> str:
         st = r["stats"]
         judge = r["judge"]
         right = ""
-        if judge:
+        if r["locked"]:
+            right = f'<div class="right">{_chip("CAN NO LONGER PASS", "locked")}</div>'
+        elif judge:
             n = r["toJudgment"]
             countdown = (f"{n} session{'s' if n != 1 else ''} to judgment"
                          if n else "judgment due")
@@ -904,26 +957,25 @@ def _render_records(records: list) -> str:
                      f'<span class="mono" style="color:var(--acc);font-size:12px">'
                      f'{_esc(countdown)}</span></div>')
         else:
-            right = f'<div class="right">{_chip("CONTINUITY ONLY", "unk")}</div>'
+            right = f'<div class="right">{_chip("HISTORICAL ONLY", "unk")}</div>'
         stats_line = (f'{st["days"]} scored days'
-                      + (f' · {_pct(st["totalReturn"])} cumulative'
-                         f' · {_pct(st["maxDrawdown"])} max drawdown'
+                      + (f' · {_pct(st["totalReturn"])} after trading costs'
+                         f' · {_pct(st["maxDrawdown"])} biggest fall from a peak'
                          if st["totalReturn"] is not None else " · no scored days")
                       + (f'<br><span style="color:var(--dim)">{st["start"]} → '
                          f'{st["end"]}</span>' if st["end"] else ""))
         crits = "".join(_crit_chip(c) for c in r["criteria"])
         out.append(f'''<div class="rec">
   <div class="top"><div class="name">{_esc(r["label"])}
-    <small>{_esc(r["basis"])} — {_esc(r["note"])}</small></div>{right}</div>
+    <small title="{_esc(r["basis"])}">{_esc(r["note"])}</small></div>{right}</div>
   <div class="stats">{stats_line}</div>
   {_meter(st["days"], r["required_days"], r["projectedDays"]) if r["required_days"] else ""}
   <div class="chips">{crits}</div></div>''')
     return "".join(out)
 
 
-_PAIR_LABEL = {"agent": "agent", "agent_ctx": "agent_ctx",
-               "mean_reversion_real": "mean_reversion_real",
-               "mean_reversion": "mean_reversion"}
+_PAIR_LABEL = {"agent": "AI agent", "agent_ctx": "AI agent with market summary",
+               "mean_reversion_real": "Mean-reversion rule"}
 
 
 def _render_shared(shared: list) -> str:
@@ -1069,15 +1121,14 @@ def _render_memory(memory: dict) -> str:
 def _stale_banner(d: dict) -> str:
     if not d["lastScored"] and not d["dataThrough"]:
         return ('<div class="stale"><div class="box">'
-                'No scored days and no price data found — everything below is empty state.</div></div>')
+                'No scored days or price data found.</div></div>')
     cls = "box bad" if d["stale"] else "box"
     behind = (f'{d["sessionsBehind"]} weekday session{"s" if d["sessionsBehind"] != 1 else ""} behind today'
               if d["sessionsBehind"] is not None else "freshness unknown")
     return (f'<div class="stale"><div class="{cls}">'
             f'Last scored session <b>{_esc(d["lastScored"] or "—")}</b> · '
             f'price data through <b>{_esc(d["dataThrough"] or "—")}</b> · '
-            f'{_esc(behind)}. '
-            f'<a href="{_esc(d["actionsUrl"])}" style="color:var(--acc)">run &amp; cancel history on GitHub Actions</a>'
+            f'{_esc(behind)}.'
             f'</div></div>')
 
 
@@ -1087,12 +1138,17 @@ def render(d: dict, private: dict | None) -> str:
     tabs = ['<button class="tabbtn on" data-tab="overview">Overview</button>']
     if private:
         tabs.append('<button class="tabbtn" data-tab="tickets">Tickets</button>')
+    benchmark = f'<p>{_esc(d["benchmark"])}</p>' if d["benchmark"] else ""
     overview = f'''
-<section class="panel"><div class="seclabel">Judged records</div>
-  <p class="sub">The bar was written down on 2026-09-03, before this data existed.
-  MET/SHORT below is provisional — judgment happens on the judge date.</p>
+<section class="panel answer">
+  <p>{_esc(d["answer"])}</p>{benchmark}
+</section>
+<section class="panel"><div class="seclabel">Paper-trading records</div>
+  <p class="sub">The passing requirements were set before these results. Checks marked
+  “on track” or “behind” can still change before judgment.</p>
   {_render_records(d["records"])}
   {_render_shared(d.get("shared", []))}</section>
+<details class="behind"><summary>Behind the scenes</summary>
 <div class="cols">
   <section class="panel"><div class="seclabel">Hypothesis pipeline</div>
     <p class="sub">Every strategy idea, its stage, and the evidence that moved it.</p>
@@ -1105,13 +1161,16 @@ def render(d: dict, private: dict | None) -> str:
   <p class="sub">Dated events derivable from the public aggregates.</p>
   {_render_activity(d["activity"])}</section>
 <div class="foot">
-  <b>Excluded-day rate</b> (agent records): candidate days are sessions between
-  the first non-legacy decision day and the last potentially scorable session
-  (the latest bar date in the price cache) where at least one symbol has a
-  non-legacy decision row. A candidate day is excluded when any symbol's
-  decision that day is not status ok — or, mirroring rhagent.forward, the next
-  session on that symbol's own bar index after a failed or undecided date is
-  also held out, so both days of a failed pair count as excluded.<br>
+  <b>Excluded-day rate</b> (agent records): candidate sessions come from the
+  price bars through the last position date, with a fallback to the position
+  files. A session is excluded when any symbol's decision is missing or its
+  status is other than ok. The next session for that symbol is also held out
+  after a failed or undecided date. Only permanent exclusions can lock the
+  record.<br>
+  <a href="{_esc(d["actionsUrl"])}" style="color:var(--acc)">Run &amp; cancel history on GitHub Actions</a>
+</div>
+</details>
+<div class="foot">
   Numbers reproduced from journal/forward returns and rhagent.evaluate_robust ·
   paper trading only · not investment advice.
   {'Private build: includes agent memory, decision reasons and paper orders.' if private else ''}
