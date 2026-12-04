@@ -73,7 +73,7 @@ year: small next to the effect size question.
 
 **Multiplicity.** One lookback (12-1), one skip, one cut (top third), one
 rebalance. Standard published settings, chosen without looking at our data.
-Related: retired fixture (unscored), price model and pretrain (next-day IC,
+Related: retired 40-day fixture (4 replay runs, fixed 65), price model and pretrain (next-day IC,
 shorter lookbacks). k = 1 for this horizon.
 
 **Splits.** No tuning, so no validation split. One historical run over the

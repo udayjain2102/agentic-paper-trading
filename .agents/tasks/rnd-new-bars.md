@@ -41,7 +41,9 @@ Facts Claude verified before accepting objections (read-only git):
 | 7 | Inventory missed NVDA/SPY pairs; deflation trial set wrong | M | **Accepted.** Pairs added; quantitative deflation dropped. |
 | 8 | Legacy `trade_filter(_split)` splits purge on exit signal date, not fill | M | **Accepted as a note**, not this idea's to fix: those ledger rows are not clean OOS evidence. For the owner. |
 
-Status: no open objections on v2 that Claude rejected; v2 not re-reviewed.
+Status: v2 not re-reviewed. **Known open** (round-2 earnings objections that
+apply here too, not yet fixed in this bar): sizing at 1/64 of NAV can need
+borrowing; no rule for a missing execution open (only missing closes).
 Recommendation unchanged: **do not pick** (no unseen historical data,
 confirmation hopelessly underpowered).
 
@@ -71,7 +73,7 @@ Closed: #1, #3, #4, #5, #6, #10.
 | # | Still open / new (Codex) | Sev. | Response in v3 |
 |---|---|---|---|
 | 2 | Release-to-filing lag can flip the sign; a lag count doesn't measure that | B | **Accepted (Codex's option 2).** Signal defined as the filing-window return; the earnings-surprise interpretation is dropped and the sign-disagreement risk is a Warning. |
-| 7 | Beta can still drive a pass (−20 bp hedged selected, −150 bp rejected, +100 bp market) | B | **Accepted.** Primary is now the hedged signal sleeve on its actual holdings and dates; that example fails line 2 (worked into the spec). |
+| 7 | Beta can still drive a pass (−20 bp hedged selected, −150 bp rejected, +100 bp market) | B | **Accepted.** Primary is now the hedged signal sleeve on its actual holdings and dates (lines 1–2), plus a required paired line 0 against the **hedged all-event sleeve** (named as Benchmark), so a pass needs the sign of R to matter, not just hedged selection alpha (advisor caught that v3's first draft dropped this control). Both examples worked into the spec. |
 | 8 | Strategy can pass at 7 bp and lose at 15 bp | B | **Accepted.** 15 bp per side on both legs is binding; 7 bp reported. |
 | 9 | Week resampling still splits overlapping windows | B | **Accepted.** Circular 21-session block bootstrap of the daily hedged P&L, with a required coverage check on simulated clustered, overlapping zero-drift data. |
 | new | Judge date defined two ways | B | **Accepted.** J = L + 2 calendar years, fixed; < 500 completed events → inconclusive. |
@@ -97,8 +99,13 @@ cross-sectional ranks) and the power figures (≈ 87 years for 80% at IR 0.3).
 ## For the owner (outside these bars)
 
 - **`backtest.net_returns(fill="next_open")` drops the close→open gap on every
-  exit.** The forward records (`mean_reversion_real` and others on the
-  next-open basis) and the logged experiments use it, so their numbers can be
-  off in either direction. Not investigated or changed here: the judged
-  records are frozen, and any fix changes their output. Needs its own
-  decision.
+  exit** (found by reading the code; magnitude not measured). `forward.py:342`
+  scores the forward records with it (`mean_reversion_real` and the others on
+  the next-open basis); `trade_filter` (at `630ae350`) and `pit_universe` (at
+  `32276eb5`) call it directly; `trade_filter_split` and `other_markets` were
+  not checked transitively. Their numbers can be off in either direction. Not
+  changed here: the judged records are frozen and any fix changes their
+  output. Needs its own decision.
+- Codex ran Python one-liners during gate 1 (it calls them synthetic fill and
+  arithmetic checks; the log truncates them). "Nothing scored" is verified for
+  Claude's own actions only; `git status` was clean after every run.

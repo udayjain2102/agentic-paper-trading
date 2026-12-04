@@ -18,8 +18,8 @@ is part of what is being tested. The claim is **post-filing drift on a frozen
 basket of 64 large caps**, not a general US large-cap claim.
 
 Hypothesis: **holding a name for 20 sessions after a positive filing-window
-return earns a positive return net of its beta-matched SPY hedge, after
-cost.**
+return earns more, net of its beta-matched SPY hedge and cost, than holding
+every reporting name the same way, and earns a positive amount.**
 
 Prior, stated before any data: the literature finds the drift has shrunk to
 near zero in large, liquid US stocks since the 2000s (e.g. Chordia et al.
@@ -90,7 +90,17 @@ figures are survivor-conditional screening. Confirmation claims are about this
 cohort only; a name that leaves during confirmation is carried to its actual
 terminal proceeds.
 
-**Primary metric (both must hold).**
+**Benchmark.** The **hedged all-event sleeve**: every earnings event held the
+same way, β-hedged the same way, at the same cost. It isolates "the sign of R
+carries information" from "these 64 names, hedged, earn positive alpha by
+being today's winners", which any subset of events would inherit. SPY is
+reported, not a criterion.
+
+**Primary metric (all three must hold).**
+0. Sharpe(hedged signal sleeve) − Sharpe(hedged all-event sleeve) at 15 bp
+   per side on common realisation dates; 95% two-sided CI from a **paired**
+   circular block bootstrap (21-session blocks, 2000 draws, seed 0, ≥ 10
+   blocks): lower bound > 0.
 1. The **hedged signal sleeve**'s annualised Sharpe at **15 bp per side**
    (both legs), 95% two-sided CI from a circular block bootstrap of its daily
    P&L (21-session blocks, 2000 draws, seed 0, ≥ 10 blocks): lower bound > 0.
@@ -102,11 +112,12 @@ terminal proceeds.
 
 The 15 bp line is the binding hurdle (no opening-auction cost evidence at
 paper size exists to justify 7 bp for this sleeve). Reported, not criteria:
-everything at 7 bp; the unhedged signal sleeve; the all-event sleeve and
-Sharpe(signal) − Sharpe(all-event); the event-level R > 0 minus R < 0 spread;
-SPY. A worked example that must fail the bar: selected events −20 bp after
-hedge, rejected −150 bp, market +100 bp (spread +130 bp, unhedged +80 bp,
-hedged −20 bp → fails line 2).
+everything at 7 bp; the unhedged sleeves; the event-level R > 0 minus R < 0
+spread; SPY. Worked examples that must fail the bar: (a) selected events
+−20 bp after hedge, rejected −150 bp, market +100 bp (spread +130 bp,
+unhedged +80 bp, hedged −20 bp → fails line 2); (b) every event, R > 0 and
+R < 0 alike, earns +1.5% after hedge (lines 1–2 pass, sign carries nothing →
+fails line 0).
 
 **Costs.** Binding: 15 bp per side at the open on both legs. 7 bp per side
 (the forward records' standing assumption) reported alongside.
@@ -154,8 +165,9 @@ returns ≈ 7% (assumed). With 500 balanced independent events the spread's SE
 about half the time, and 80% power needs a true spread ≈ 1.75% per 20
 sessions. The v3 primary is one-sided (R > 0 events only, hedged, at 15 bp),
 so on ~250 selected events its SE is ≈ 7%/√250 ≈ 0.44% and 80% power needs a
-true hedged drift ≈ 1.25% per 20 sessions plus 30 bp of round-trip cost on
-two legs — before season clustering. Published large-cap drift is below that.
+true hedged drift ≈ 1.25% per 20 sessions plus ≈ 60 bp of round-trip cost
+(15 bp per side on the stock and on a β ≈ 1 SPY leg) — before season
+clustering, and line 0 (a paired difference) needs more. Published large-cap drift is below that.
 **This is a pilot sized for a large effect only.**
 
 **Data preconditions (build checks and records before any scored run).**
