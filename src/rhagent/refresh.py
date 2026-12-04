@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -32,8 +33,20 @@ import pandas as pd
 from .data import _normalize, _read_csv, rows_to_df
 
 
-def update_cache(payload: dict, cache_dir: str | Path = "data", today=None) -> dict[str, int]:
+# Yahoo overlap showed 0.0 noise; HON's 1907:2000 basis change was about 4.7%.
+BASIS_TOL = 0.005
+
+
+def _results(payload):
+    return payload.get("data", payload).get("results", []) or []
+
+
+def update_cache(payload: dict, cache_dir: str | Path = "data", today=None, *,
+                 replace=False, refetch=None) -> dict[str, int]:
     """Merge MCP historicals `payload` into the CSV cache. Returns {symbol: n_rows}.
+
+    If the basis changes, `refetch(symbol, start, end)` supplies full history.
+    `replace=True` validates and writes that history without merging old bars.
 
     A bar with volume==0 is treated as a placeholder snapshot and dropped, so an
     intraday snapshot never overwrites a real settled bar for the same date.
@@ -65,8 +78,7 @@ def update_cache(payload: dict, cache_dir: str | Path = "data", today=None) -> d
         today = datetime.now(timezone.utc).date()
     today_str = today.isoformat() if hasattr(today, "isoformat") else str(today)
 
-    results = payload.get("data", payload).get("results", []) or []
-    symbols = [r["symbol"] for r in results if r.get("symbol")]
+    symbols = [r["symbol"] for r in _results(payload) if r.get("symbol")]
     fresh = _normalize(payload, symbols)
 
     out: dict[str, int] = {}
@@ -91,16 +103,70 @@ def update_cache(payload: dict, cache_dir: str | Path = "data", today=None) -> d
             # expensive out of proportion to the cause: refresh is the FIRST step
             # in paper_cron.sh under `set -euo pipefail`, so it would kill the
             # run before any tick, throwing away days that were computable.
+            if replace:
+                print(f"!! refresh: {sym} refetch returned no settled bars", file=sys.stderr)
             out[sym] = 0
             continue
         new = rows_to_df(settled)
+        if replace and not new["close"].gt(0).all():
+            print(f"!! refresh: {sym} refetch contains an invalid close", file=sys.stderr)
+            out[sym] = 0
+            continue
         path = cache_dir / f"{sym}.csv"
-        if path.exists():
-            old = _read_csv(path)
-            old = old[old["volume"] != 0]  # scrub any prior degenerate rows
-            merged = pd.concat([old, new])
-        else:
-            merged = new
+        merged = new
+        cached = _read_csv(path) if path.exists() and path.stat().st_size else None
+        old = cached[cached["volume"] != 0] if cached is not None else None
+        merge_without_refetch = refetch is None and not replace
+        if old is not None and (merge_without_refetch or (old.index < today_str).any()):
+            first = cached.index.min()
+            if replace:
+                settled_dates = old.index[old.index < today_str]
+                last = settled_dates.max()
+                cached_count = len(settled_dates)
+                replacement_count = new.index.nunique()
+                start, end = new.index.min(), new.index.max()
+                reason = None
+                if start > first + timedelta(days=5):
+                    reason = f"starts {start.date()}, after cached start {first.date()}"
+                elif end < last:
+                    reason = f"ends {end.date()}, before cached end {last.date()}"
+                elif replacement_count < cached_count - max(5, 0.005 * cached_count):
+                    reason = f"has too few rows ({replacement_count} vs {cached_count} cached)"
+                if reason:
+                    print(f"!! refresh: {sym} refetch {reason}", file=sys.stderr)
+                    out[sym] = 0
+                    continue
+            else:
+                overlap = new.index.intersection(old.index)
+                fresh_close = new["close"][~new.index.duplicated(keep="last")]
+                cached_close = old["close"][~old.index.duplicated(keep="last")]
+                median = (fresh_close.loc[overlap] / cached_close.loc[overlap] - 1).abs().median()
+                if median > BASIS_TOL or (overlap.empty and refetch is not None):
+                    out[sym] = 0
+                    if refetch is None or pd.isna(first):
+                        reason = "no refetcher available" if refetch is None else "cache has no first date"
+                        print(f"!! refresh: {sym} basis changed ({reason}), cache left untouched",
+                              file=sys.stderr)
+                        continue
+                    start = first.date().isoformat()
+                    try:
+                        results = [r for r in _results(refetch(sym, start, today_str))
+                                   if r.get("symbol") == sym]
+                        if not results:
+                            print(f"!! refresh: {sym} refetch returned no settled bars", file=sys.stderr)
+                            continue
+                        out[sym] = update_cache({"results": results}, cache_dir, today=today,
+                                                replace=True)[sym]
+                    except Exception as exc:  # a refetch failure must leave this cache alone
+                        print(f"!! refresh: {sym} refetch failed ({exc})", file=sys.stderr)
+                        continue
+                    if out[sym]:
+                        diff = "unavailable: no overlap" if overlap.empty else f"{median:.3%}"
+                        print(f"refresh: {sym} basis changed (median diff {diff}), "
+                              f"refetched full history from {start}, {out[sym]} rows",
+                              file=sys.stderr)
+                    continue
+                merged = pd.concat([old, new])
         # keep the last row for each date (fresh wins), sorted
         merged = merged[~merged.index.duplicated(keep="last")].sort_index()
         merged.to_csv(path)
@@ -187,7 +253,7 @@ def fetch_and_update(cache_dir="data", symbols=None, days=10, today=None,
     here also drives the guard in tests without touching the real clock.
     """
     import contextlib
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timezone
 
     from .config import load
 
@@ -210,8 +276,13 @@ def fetch_and_update(cache_dir="data", symbols=None, days=10, today=None,
     counts: dict[str, int] = {}
     with session_cm as session:
         get = fetch_raw or (lambda batch, s, e: _fetch_raw(session, batch, s, e))
+
+        def refetch(sym, start, end):
+            return get([sym], start, end)
+
         for i in range(0, len(symbols), 10):
-            counts.update(update_cache(get(symbols[i:i + 10], start, end), cache_dir, today=today))
+            counts.update(update_cache(get(symbols[i:i + 10], start, end), cache_dir,
+                                       today=today, refetch=refetch))
     return counts
 
 

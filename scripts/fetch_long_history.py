@@ -9,8 +9,8 @@ rows dropped, exactly like the daily refresh.
 
     PYTHONPATH=src python scripts/fetch_long_history.py --years 10
 
-Safe to re-run: existing bars win nothing and lose nothing — fresh rows
-simply extend the history backward.
+Safe to re-run: fresh bars can extend the history backward. A detected basis
+change triggers a full-history refetch before the cache is replaced.
 """
 
 from __future__ import annotations
@@ -43,7 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     if missing:
         print(f"!! no data for: {', '.join(missing)}", file=sys.stderr)
 
-    counts = update_cache(payload, args.cache_dir, today=today)
+    counts = update_cache(payload, args.cache_dir, today=today,
+                          refetch=lambda sym, s, e: _fetch_yahoo([sym], s, e))
     for sym, n in sorted(counts.items()):
         print(f"{sym}: {n} bars")
     return 0
