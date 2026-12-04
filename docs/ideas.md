@@ -40,7 +40,7 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
 ### agent — forward record (control LLM)
 
 - Bar: README, same section. Judged on or after **2027-02-02**.
-- Warnings (shared with `agent_ctx`, which uses the same model):
+- Warnings (the model switches also apply to `agent_ctx`):
   - The decider changed twice: the original 49b model until 2026-09-03,
     `nemotron-3-super-120b-a12b` until it stopped being served on 2026-10-19,
     then `nemotron-3.5-super-vl-120b-a12b` from 2026-11-12 (`docs/ARCHITECTURE.md`).
@@ -57,10 +57,11 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
 - Bar: README, same section, criterion 4 is the hypothesis. Judged on or after
   **2027-03-02**.
 - Warnings:
-  - 2026-12-03 · about one day short of its 90-day bar while the daily-run hang
-    is unfixed; the user chose cleanup before the hang fix knowing this.
-  - The public dashboard shows only three records; judge this one from
-    `returns.csv` with the README's command.
+  - 2026-12-03 · 39 of the 90 scored days it needs. Every record's last day on
+    `paper-state` is 2026-11-11, because the daily run hangs. 59 trading days
+    are left before 2027-03-02, so it can miss at most 8 more. The same hang
+    eats the margins of the 2027-02-02 records: `mean_reversion_real` has 81 of
+    110 days with 40 left, and `agent` has 64 of 90.
 - Log:
   - 2026-09-03 · first scored day on `paper-state` (README says started 2026-09-04)
 
