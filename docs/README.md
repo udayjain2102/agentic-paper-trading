@@ -5,6 +5,7 @@ What each doc under `docs/` is for. Start with the top-level
 
 | Doc | What it's for |
 |---|---|
+| [`ideas.md`](ideas.md) | Every hypothesis on one board: its stage, its bar, its warnings, and why retired ones were retired. |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | How the two decision brains (LLM agent, rule strategy) work, the math behind strategy grading, and the safety funnel. |
 | [`going-live.md`](going-live.md) | The checklist for the day someone wires a live broker into `paper_run.py` and flips `LIVE=true` — not yet applicable, see the trust bar at the top. |
 | [`paper-cron-setup.md`](paper-cron-setup.md) | One-time setup for the daily GitHub Actions paper-trade run. |
