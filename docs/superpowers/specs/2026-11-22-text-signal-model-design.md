@@ -167,6 +167,6 @@ Chosen by the user on 2026-11-22.
 
 ## Dependency outside this work
 
-The daily run currently hangs before persisting anything (agent tick back-deciding
-the deepened 10y cache; diagnosed 2026-11-22). Until that fix lands, no forward
-record — including this one — saves daily.
+On 2026-11-22, the daily run was blocked before persistence while the agent tick
+worked through the deep price cache. PR #79 later bounded the agent tick. Stage B
+runs offline and uses its own research price cache.

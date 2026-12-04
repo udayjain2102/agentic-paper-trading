@@ -45,8 +45,8 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
     `nemotron-3-super-120b-a12b` until it stopped being served on 2026-10-19,
     then `nemotron-3.5-super-vl-120b-a12b` from 2026-11-12 (`docs/ARCHITECTURE.md`).
   - Every call failed from 2026-10-28 through 2026-11-04 (0 good decisions a
-    day; `docs/agent-v2.md`). That counts against bar criterion 3, fewer than 10%
-    of candidate days excluded.
+    day). That counts against bar criterion 3, fewer than 10% of candidate
+    days excluded.
 - Log:
   - 2026-07-24 · forward record started
   - 2026-09-03 · bar written down; first model switch
@@ -57,11 +57,10 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
 - Bar: README, same section, criterion 4 is the hypothesis. Judged on or after
   **2027-03-02**.
 - Warnings:
-  - 2026-12-03 · 39 of the 90 scored days it needs. Every record's last day on
-    `paper-state` is 2026-11-11, because the daily run hangs. 59 trading days
-    are left before 2027-03-02, so it can miss at most 8 more. The same hang
-    eats the margins of the 2027-02-02 records: `mean_reversion_real` has 81 of
-    110 days with 40 left, and `agent` has 64 of 90.
+  - 2026-12-03 · The pre-recovery snapshot had 39 of the 90 scored days it
+    needs. With 59 trading days until 2027-03-02, it could miss at most 8 more.
+    The same snapshot had 81 of 110 for `mean_reversion_real` and 64 of 90 for
+    `agent`, with 40 trading days until their 2027-02-02 judgment.
 - Log:
   - 2026-09-03 · first scored day on `paper-state` (README says started 2026-09-04)
 
@@ -77,8 +76,8 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
   - 2026-11-22 · spec and Stage B plan written; staged B → A chosen by the user
   - 2026-11-22 · EDGAR fetch, labels, splits, pass bar and Stage B harness built
     (branch `text-signal-model`) → validation
-  - 2026-12-03 · no `text_signal` rows in `experiments/results.jsonl` yet:
-    validation and hold-out both unrun
+  - 2026-12-03 · Stage B pre-run fixes landed on `text-signal-b`. There were no
+    `text_signal_b` rows in `experiments/results.jsonl` for validation or hold-out.
 
 ### mean_reversion — forward record, continuity only (not judged)
 
