@@ -34,10 +34,10 @@ on 2027-02-02. The agent never goes live unless README's ladder says so.
   and never exceeds the $2,500 funded; exact figure: owner to confirm.
 - **Halt rule: live drifts from paper.** Halt if either happens:
   - cumulative live return trails the paper record over the same days by more
-    than 1 percentage point *(default, owner to confirm; so is the basis: live
-    return on deployed capital or on the whole $2,500)*;
+    than 1 percentage point *(confirmed by the owner 2026-12-04; still open: the
+    basis, live return on deployed capital or on the whole $2,500)*;
   - any fill is more than 0.5% worse than the price the paper record assumed,
-    here the next open *(default, owner to confirm)*.
+    here the next open *(confirmed by the owner 2026-12-04)*.
 - **On halt:** stop orders, keep the paper record running, and judge again only
   against a new written bar.
 
