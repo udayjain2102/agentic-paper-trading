@@ -19,21 +19,29 @@ on:
     # 20:37 UTC Mon-Fri, after the 11:17 UTC run plus its ~6h worst case.
     # Off the hour: GitHub drops more scheduled runs at :00 under load.
     - cron: "37 20 * * 1-5"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      notion_test:
+        description: Exercise the Notion mirror on demand (none = off)
+        type: choice
+        options: [none, success, failure]
+        default: none
 
 permissions:
   actions: read   # gh run list for the dead-man's switch
   issues: write   # open/comment/close the paper-run-failure issue
 
-concurrency:
-  group: paper-run-alert
-  cancel-in-progress: false
-
 jobs:
   alert:
     runs-on: ubuntu-latest
+    concurrency:
+      group: paper-run-alert
+      cancel-in-progress: false
+    outputs:
+      deadman: ${{ steps.health.outputs.result }}
     steps:
       - name: check run health and alert if needed
+        id: health
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -82,13 +90,53 @@ jobs:
 
           last="$(gh run list --workflow daily-paper-run.yml --branch main \
             --status success --limit 1 --json createdAt -q '.[0].createdAt // empty')"
+          # Dead-man outcome goes to $GITHUB_OUTPUT BEFORE any gh issue call:
+          # a failing gh under `set -e` must not also hide the alert from
+          # Notion. The workflow_run path above writes nothing.
           if [ -z "$last" ]; then
-            open_or_comment "No successful daily-paper-run has ever completed (checked $(date -u +%F\ %T) UTC)"
+            msg="No successful daily-paper-run has ever completed (checked $(date -u +%F\ %T) UTC)"
+            echo "result=alert: $msg" >> "$GITHUB_OUTPUT" || true
+            open_or_comment "$msg"
           else
             last_epoch="$(date -u -d "$last" +%s)"
             if [ "$last_epoch" -lt "$cutoff" ]; then
-              open_or_comment "No successful daily-paper-run since $last (>${hours}h ago; checked $(date -u +%F\ %T) UTC)"
+              msg="No successful daily-paper-run since $last (>${hours}h ago; checked $(date -u +%F\ %T) UTC)"
+              echo "result=alert: $msg" >> "$GITHUB_OUTPUT" || true
+              open_or_comment "$msg"
             else
+              echo "result=ok" >> "$GITHUB_OUTPUT" || true
               echo "OK: last successful daily-paper-run was $last"
             fi
           fi
+
+  # Mirror the outcome to Agent HQ in Notion. A separate job so a checkout or
+  # mirror failure can never delay or silence the issue alert above, and a
+  # slow mirror cannot hold it up. Best-effort: the script exits 0 on any
+  # error and skips itself when NOTION_TOKEN is unset.
+  notion:
+    needs: alert
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    continue-on-error: true
+    permissions:
+      contents: read
+    concurrency:
+      group: notion-mirror
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: mirror to Notion
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+          DEADMAN_RESULT: ${{ needs.alert.outputs.deadman }}
+          NOTION_TEST: ${{ inputs.notion_test }}
+          NOTION_THREADS_DS: 42bd2b7a-8bb0-81f3-8b9f-000bd0132466
+          NOTION_RUN_THREAD: 42bd2b7a-8bb0-81d4-a99f-ecd06fee6eae
+          NOTION_PROJECT_PAGE: 3a6d2b7a-8bb0-81c7-84a2-c30aee5e51ff
+          NOTION_OWNER: 280d872b-594c-813c-95c6-000248435e70
+        run: python3 scripts/notion_notify.py

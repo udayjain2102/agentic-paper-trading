@@ -67,6 +67,33 @@ Run workflow** (`workflow_dispatch`) exercises the dead-man's check; the
 `workflow_run` path fires automatically the next time `daily-paper-run`
 completes.
 
+### Notion mirror (Agent HQ)
+
+A second, independent job (`notion`, `scripts/notion_notify.py`) posts the
+same outcomes to the Agent HQ workspace in Notion so they show up live on
+your phone between Claude sessions. It runs after the issue-alert job with
+`if: always()` and a 3-minute cap, so a checkout or mirror problem can never
+delay or silence the GitHub issue. It never touches the forward record and
+can never fail anything (`continue-on-error` semantics in the script: it
+exits 0 on any error).
+
+- **Success** posts a status comment on the pinned "Daily paper run" thread —
+  scored days, compounded cumulative return, and last scored date per judged
+  record, read read-only from `journal/forward/*/returns.csv` on `paper-state`
+  — then closes any open alert row as "Recovered".
+- **Failure / dead-man alert** opens-or-comments a Threads row
+  (`CI event key = daily-paper-run`, `Kind = Alert`) and @-mentions you, which
+  is what actually reaches your phone.
+- **Dead-man ok** posts nothing.
+
+Setup: add a `NOTION_TOKEN` repo secret (Notion integration token with access
+to the Threads data source and the project page). Without it the step prints a
+note and exits 0. To prove the bridge live on demand: **Actions →
+paper-run-alert → Run workflow** and pick `notion_test = success` or
+`failure` — every Notion message gets a `[test]` prefix, test runs use the
+separate `daily-paper-run-test` CI event key so they can never touch a real
+alert row, and nothing else changes (the issue logic is untouched).
+
 ## Notes
 
 - **Schedule is UTC.** `17 11 * * 1-5` = 11:17 UTC weekdays. Edit the cron in the
