@@ -21,11 +21,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-# EDGAR's acceptanceDateTime ends in "Z" but the clock is what this says.
-# TODO(live): confirmed only when Claude checks the real cached AAPL file
-# once filings are fetched (see test_accepted_tz_known_filing).
-# Set from a known after-close earnings 8-K.
-ACCEPTED_TZ = "America/New_York"
+# EDGAR acceptanceDateTime is real UTC: AAPL 0000320193-24-000120 accepted
+# 20:30:25Z = 16:30 ET, the 4:30 pm earnings release (checked 2026-12-03).
+ACCEPTED_TZ = "UTC"
 _NY = "America/New_York"
 _OPEN = pd.Timedelta(hours=9, minutes=30)
 

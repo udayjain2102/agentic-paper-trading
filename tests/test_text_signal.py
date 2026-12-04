@@ -100,11 +100,11 @@ def test_pass_bar_perfect_and_null():
 
 
 def test_accepted_tz_known_filing():
-    # AAPL FY2024 Q4 results 8-K, accession 0000320193-24-000120, released
-    # 2024-10-31 after the close. Literal fixture -- do not "fix" the string.
-    accepted = "2024-10-31T16:31:05.000Z"
+    # AAPL FY2024 Q4 results 8-K, accession 0000320193-24-000120 -- the real
+    # cached value. Released 16:30 ET after the close, accepted 20:30:25Z.
+    accepted = "2024-10-31T20:30:25.000Z"
     t = ts._accepted_ny(accepted)
-    assert t == pd.Timestamp("2024-10-31 16:31:05", tz="America/New_York")
+    assert t == pd.Timestamp("2024-10-31 16:30:25", tz="America/New_York")
     cal = pd.bdate_range("2024-10-28", "2024-11-05")
     assert ts.entry_date(accepted, cal) == pd.Timestamp("2024-11-01")
 
@@ -112,9 +112,9 @@ def test_accepted_tz_known_filing():
 def test_accepted_tz_separates_et_from_utc():
     # "2024-05-02T12:00:00.000Z": read as New York it is 12:00 ET -- after the
     # 09:30 open, so entry is the NEXT session (05-03). Read as UTC it is
-    # 08:00 ET -- before the open, entry 05-02. Only the ET reading is right.
+    # 08:00 ET -- before the open, entry 05-02. Only the UTC reading is right.
     cal = pd.bdate_range("2024-04-29", "2024-05-08")
-    assert ts.entry_date("2024-05-02T12:00:00.000Z", cal) == pd.Timestamp("2024-05-03")
+    assert ts.entry_date("2024-05-02T12:00:00.000Z", cal) == pd.Timestamp("2024-05-02")
 
 
 def test_build_dataset_drops_precache_and_gapped(tmp_path, capsys):
@@ -126,11 +126,11 @@ def test_build_dataset_drops_precache_and_gapped(tmp_path, capsys):
     d.mkdir()
     filings = [
         # accepted before the first cached bar: must not clip to bar 0
-        ("precache", "2023-12-29T16:00:00.000Z"),
+        ("precache", "2023-12-29T21:00:00.000Z"),
         # clean filing: entry 2024-01-04, window 01-04..01-10 intact
-        ("ok", "2024-01-03T16:00:00.000Z"),
+        ("ok", "2024-01-03T21:00:00.000Z"),
         # entry 2024-01-11; window jumps 01-12 -> 01-18 (6 days): missing bars
-        ("gapped", "2024-01-10T16:00:00.000Z"),
+        ("gapped", "2024-01-10T21:00:00.000Z"),
     ]
     for acc, when in filings:
         (d / f"{acc}.json").write_text(json.dumps({
