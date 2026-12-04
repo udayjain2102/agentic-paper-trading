@@ -19,6 +19,44 @@ this because you're excited, not because the bar is met, stop and wait.
 > therefore not a config flip — it's wiring `McpBroker` into `paper_run.py`
 > behind a `LIVE` check, which does not exist yet.
 
+## The money plan, written down (2026-12-04)
+
+Written before the 2027-02-02 verdict, so the result can't push the limits up.
+
+**Applies only if** `mean_reversion_real` passes its [README bar](../README.md#the-bar-written-down-2026-09-03)
+on 2027-02-02. The agent never goes live unless README's ladder says so.
+
+- **Funding:** $2,500 total, an amount the owner is prepared to lose entirely.
+  Never topped up during the first phase.
+- **First live weeks** (`limits:` in `config.yaml`): `per_trade_max_usd` $50
+  (default today: 250), `max_orders_per_run` 1 (default: 5).
+  `total_deployed_max_usd` $100 (default: 2000), room for two $50 trades.
+  `swing_trade.py` splits this cap across every name held long and skips orders
+  under $5, so with more than 20 names long it would place no buys.
+- **Halt rule: live drifts from paper.** Halt if either happens:
+  - cumulative live return trails the paper record over the same days by more
+    than 1 percentage point, with live return measured on deployed capital, not on
+    the whole $2,500 *(confirmed by the owner 2026-12-04)*;
+  - any fill is more than 0.5% worse than the price the paper record assumed,
+    here the next open *(confirmed by the owner 2026-12-04)*.
+- **On halt:** stop orders, keep the paper record running, and judge again only
+  against a new written bar.
+
+**Not built yet.** The owner chose no new builds before the verdict, so these
+are built only if the rule passes, and before the first live order:
+
+- the drift check above (no code implements it);
+- a live path that obeys a halt. Checked on main at `01cb2927`:
+  `paper_run.py` still uses `MockBroker` unconditionally, with no `LIVE` check,
+  so wiring `McpBroker` behind one is still to do. Separately,
+  `swing_trade.py --live` does build `McpBroker` (unverified tool names, see
+  [`swing-live.md`](swing-live.md)) and never calls `check_halted`, so neither
+  the `HALT` file nor `daily_loss_limit_usd` stops it.
+
+**If everything fails** (2027-02-02, and `agent_ctx` on 2027-03-02): no live
+money. Write up "no evidence of edge" and archive the project. Earnings 8-K
+drift stays parked as a future update.
+
 ## 1. The trust bar (must be true before step 2)
 
 - The forward paper record (`journal/forward/<engine>/returns.csv`, as shown
