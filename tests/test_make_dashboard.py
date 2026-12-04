@@ -114,6 +114,7 @@ def test_record_stats_days_cum_maxdd(tmp_path):
     assert st["totalReturn"] == pytest.approx(1.10 * 0.95 * 1.02 * 1.01 - 1)
     # equity: 1.10 -> 1.045 -> 1.0659 -> 1.076559 ; max dd at 1.045/1.10-1
     assert st["maxDrawdown"] == pytest.approx(1.045 / 1.10 - 1)
+    assert st["drawdownTrough"] == "2026-01-06"
     assert st["sharpeCi"] is None          # < 20 days: no CI
     assert (st["start"], st["end"]) == ("2026-01-05", "2026-01-08")
 
@@ -194,6 +195,111 @@ def test_criteria_verdicts_on_synthetic(tmp_path):
     assert "sharedRule" not in crit                        # no shared days -> no chip
 
 
+@pytest.mark.parametrize("key,expected", [
+    ("maxdd", True), ("days", True), ("excluded", True),
+    ("cum", False), ("sharpeCi", False), ("sharedRule", False),
+    ("sharedAgent", False),
+])
+def test_only_three_criteria_can_lock(key, expected):
+    from rhagent.bar_lock import locked
+
+    assert locked(key, max_drawdown=-0.0311, days=89, required_days=91,
+                  excluded=10, candidate=99, remaining_bdays=1) is expected
+
+
+def test_lock_boundaries():
+    from rhagent.bar_lock import locked
+
+    assert not locked("maxdd", max_drawdown=0.97 - 1)
+    assert not locked("days", days=89, required_days=90, remaining_bdays=1)
+    assert not locked("excluded", excluded=10, candidate=100, remaining_bdays=1)
+
+
+@pytest.mark.parametrize("second_net", [-0.0311, 0.02])
+def test_overview_answer_uses_last_scored_date_and_cached_spy(tmp_path, second_net):
+    mod = _mod()
+    journal, data = tmp_path / "journal", tmp_path / "data"
+    fwd = journal / "forward"
+    _write_returns(fwd / "mean_reversion_real",
+                   [("2026-11-18", 0.0), ("2026-11-19", second_net)])
+    _write_returns(fwd / "agent",
+                   [("2026-11-18", 0.0), ("2026-11-19", -0.01)])
+    rule = next(r for r in mod.RECORDS if r["id"] == "mean_reversion_real")
+    rule.update(judge=date(2026, 11, 25), required_days=6)
+    today = date(2026, 11, 24)
+
+    def build():
+        return mod._build(journal, data, tmp_path / "bars.yaml",
+                          tmp_path / "results.jsonl", today)
+
+    d = build()
+    record = next(r for r in d["records"] if r["id"] == rule["id"])
+    crit = {c["key"]: c for c in record["criteria"]}
+    # Two scored days plus four weekdays after November 19 can still make six,
+    # though the cache and journal are several days behind the build date.
+    assert not crit["days"]["locked"]
+    html = mod.render(d, None)
+    assert "S&amp;P 500 buy-and-hold" not in html
+
+    data.mkdir()
+    (data / "SPY.csv").write_text(
+        "date,close\n2026-11-17,100\n2026-11-18,102\n2026-11-19,103\n2026-11-20,108\n")
+    d = build()
+    html = mod.render(d, None)
+    assert "S&amp;P 500 buy-and-hold gained 3.00%" in html
+    assert "AI agent lost 1.00% and the rule" in html
+    assert html.index('id="page-overview"') < html.index('class="panel answer"')
+    assert html.index('class="panel answer"') < html.index("Paper-trading records")
+    visible, behind = html.split("<details", 1)
+    for label in ("Hypothesis pipeline", "Ledger", "Activity",
+                  "Excluded-day rate", "GitHub Actions"):
+        assert label not in visible and label in behind.split("</details>", 1)[0]
+    assert "AI agent vs Mean-reversion rule" in html
+    if second_net < 0:
+        assert record["locked"] and crit["maxdd"]["locked"]
+        assert "The mean-reversion rule can no longer pass" in html
+        assert "fell 3.11% from its peak on November 19, beyond the 3% limit" in html
+        assert "Real money stays off the table." in html
+        assert 'class="chip locked">CAN NO LONGER PASS' in html
+        assert "can&#x27;t pass" in html
+    else:
+        assert not record["locked"]
+        assert "No verdict yet." in html
+        assert "The rule is judged on November 25 and so far it gained 2.00% after costs." in html
+        rule_card = html.split('<div class="rec">')[1]
+        assert "AWAITING JUDGMENT" in rule_card and "CAN NO LONGER PASS" not in rule_card
+        assert "on track" in html and "behind" in html
+
+
+def test_market_summary_appears_in_answer_only_when_locked(tmp_path):
+    mod = _mod()
+    journal = tmp_path / "journal"
+    ctx = journal / "forward" / "agent_ctx"
+    _write_returns(ctx, [("2026-11-18", 0.0), ("2026-11-19", 0.0)])
+    _write_pos(ctx, "AAA", [("2026-11-18", 0.0, "ok"), ("2026-11-19", 0.0, "ok"),
+                           ("2026-11-20", 0.0, "failed")])
+    spec = next(r for r in mod.RECORDS if r["id"] == "agent_ctx")
+    spec.update(judge=date(2026, 12, 1), required_days=11)
+
+    def build():
+        return mod._build(journal, tmp_path / "data", tmp_path / "bars.yaml",
+                          tmp_path / "ledger.jsonl", date(2026, 11, 30))
+
+    # Two late-scored days plus eight available weekdays: the day count locks,
+    # but the exclusion rate could still drop below 10% (1 / 11).
+    d = build()
+    record = next(r for r in d["records"] if r["id"] == "agent_ctx")
+    assert {c["key"] for c in record["criteria"] if c["locked"]} == {"days"}
+    assert "The AI agent with market summary can no longer pass." in d["answer"]
+    # By November 30 only seven weekdays are left, so 1 / 10 locks exactly.
+    spec.update(judge=date(2026, 11, 30), required_days=9)
+    d = build()
+    record = next(r for r in d["records"] if r["id"] == "agent_ctx")
+    assert {c["key"] for c in record["criteria"] if c["locked"]} == {"excluded"}
+    spec["judge"] = date(2026, 12, 1)
+    assert "market summary" not in build()["answer"]
+
+
 # ---------------------------------------------------------------------------
 # robustness: never raises on empty/missing inputs
 # ---------------------------------------------------------------------------
@@ -209,7 +315,7 @@ def test_builds_on_empty_journal_missing_bars_and_data(tmp_path):
         "--out", str(out)]) == 0
     html = out.read_text()
     assert "PUBLIC · PAPER ONLY" in html
-    assert "Judged records" in html and "Hypothesis pipeline" in html
+    assert "Paper-trading records" in html and "Hypothesis pipeline" in html
 
 
 def test_bars_yaml_missing_and_malformed(tmp_path):
