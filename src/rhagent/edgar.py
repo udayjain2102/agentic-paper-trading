@@ -19,8 +19,10 @@ import html
 import json
 import os
 import re
+import socket
 import threading
 import time
+import urllib.error
 import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
@@ -35,20 +37,39 @@ _lock = threading.Lock()
 _last = 0.0
 
 
+_RETRY_CODES = {429, 500, 502, 503, 504}
+_RETRY_BACKOFF = (2, 4, 8)
+
+
+def _retryable(exc: BaseException) -> bool:
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in _RETRY_CODES
+    if isinstance(exc, urllib.error.URLError):
+        return True
+    return isinstance(exc, (TimeoutError, socket.timeout))
+
+
 def _get(url: str, urlopen=None) -> bytes:
     global _last
     ua = os.environ.get("SEC_USER_AGENT", "").strip()
     if not ua:
         raise RuntimeError("SEC_USER_AGENT not set -- EDGAR requires a contact "
                            "string, e.g. 'Name email@example.com' (set it in .env)")
-    with _lock:
-        wait = _last + MIN_INTERVAL - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
-        _last = time.monotonic()
-    req = urllib.request.Request(url, headers={"User-Agent": ua})
-    with (urlopen or urllib.request.urlopen)(req, timeout=60) as r:
-        return r.read()
+    opener = urlopen or urllib.request.urlopen
+    for attempt in range(len(_RETRY_BACKOFF) + 1):
+        with _lock:
+            wait = _last + MIN_INTERVAL - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            _last = time.monotonic()
+        req = urllib.request.Request(url, headers={"User-Agent": ua})
+        try:
+            with opener(req, timeout=60) as r:
+                return r.read()
+        except Exception as exc:
+            if attempt == len(_RETRY_BACKOFF) or not _retryable(exc):
+                raise
+            time.sleep(_RETRY_BACKOFF[attempt])
 
 
 def _json(url: str, urlopen=None):

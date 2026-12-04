@@ -1,6 +1,7 @@
 """EDGAR 8-K fetch + cache: offline, against a fake urlopen keyed by URL."""
 
 import json
+import urllib.error
 
 import pytest
 
@@ -159,6 +160,22 @@ def test_filing_text_skips_non_text_documents():
     raw = ("<SEC-DOCUMENT>\n" + docs + "\n</SEC-DOCUMENT>").encode()
     out = edgar.filing_text(5, "0000000000-00-000001", fake({_filing_url(): raw}))
     assert out == {"main": "body", "ex99": ""}
+
+
+def test_get_retries_transient_http_error(monkeypatch):
+    calls = []
+    sleeps = []
+    monkeypatch.setattr(edgar.time, "sleep", lambda s: sleeps.append(s))
+
+    def flaky(req, timeout=None):
+        calls.append(req.full_url)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError(req.full_url, 502, "Bad Gateway", {}, None)
+        return _Resp(b"payload")
+
+    assert edgar._get("https://example.invalid/x", flaky) == b"payload"
+    assert calls == ["https://example.invalid/x"] * 3
+    assert sleeps == [2, 4]
 
 
 def test_cache_skips_empty_and_existing(tmp_path):
