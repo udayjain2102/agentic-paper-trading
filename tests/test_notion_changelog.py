@@ -337,7 +337,9 @@ def test_payload_exact_properties(cl):
         "url": "https://github.com/udayjain2102/"
                "agentic-paper-trading/pull/7"}
     undo = props["Undo"]["rich_text"][0]["text"]["content"]
-    assert undo == ("Revert PR #7: git revert deadbeef "
-                    "(add -m 1 if it was a merge commit)")
+    assert undo == ("Revert PR #7: use the Revert button on "
+                    "https://github.com/udayjain2102/"
+                    "agentic-paper-trading/pull/7 "
+                    "(or, for a squash merge, git revert deadbeef)")
     touched = props["Touched"]["rich_text"][0]["text"]["content"]
     assert touched == "2 files, +5/-1"

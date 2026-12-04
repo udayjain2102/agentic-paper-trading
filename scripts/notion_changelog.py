@@ -87,8 +87,9 @@ def _properties(pr):
                                              DEFAULT_PROJECT_PAGE)}]},
         "Link": {"url": pr["html_url"]},
         "Undo": {"rich_text": [_text(
-            f"Revert PR #{number}: git revert {pr['merge_commit_sha']} "
-            "(add -m 1 if it was a merge commit)")]},
+            f"Revert PR #{number}: use the Revert button on "
+            f"{pr['html_url']} (or, for a squash merge, "
+            f"git revert {pr['merge_commit_sha']})")]},
         "Touched": {"rich_text": [_text(
             f"{pr['changed_files']} files, "
             f"+{pr['additions']}/-{pr['deletions']}")]},
