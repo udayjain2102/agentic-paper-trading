@@ -86,6 +86,15 @@ def test_split_respects_label_end():
     assert list(ts.split(df, "validation").index) == ["val"]
 
 
+def test_demean_within_removes_symbol_mean():
+    df = pd.DataFrame({"symbol": ["A", "A", "B", "B"]},
+                      index=["f1", "f2", "f3", "f4"])
+    scores = pd.Series([1.0, 3.0, 10.0, 20.0], index=df.index)
+    out = ts.demean_within(scores, df)
+    assert list(out) == pytest.approx([-1.0, 1.0, -5.0, 5.0])
+    assert np.allclose(out.groupby(df["symbol"]).mean(), 0.0)
+
+
 def test_pass_bar_perfect_and_null():
     rng = np.random.default_rng(0)
     n = 2000

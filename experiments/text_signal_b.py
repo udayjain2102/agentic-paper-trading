@@ -58,6 +58,17 @@ def fit_predict(train: pd.DataFrame, test: pd.DataFrame, C: float,
     return pd.Series(model.predict_proba(X(test))[:, 1], index=test.index)
 
 
+def symbol_only_scores(fit_on: pd.DataFrame, test: pd.DataFrame,
+                       C: float) -> pd.Series:
+    """Identity baseline: logistic regression on a one-hot of `symbol`, fit on
+    fit_on only. On a fixed large-cap universe this is survivorship, not signal."""
+    vec = CountVectorizer(token_pattern=r"[^ ]+", binary=True).fit(fit_on["symbol"])
+    model = LogisticRegression(C=C, max_iter=2000).fit(
+        vec.transform(fit_on["symbol"]), fit_on["label"] > 0)
+    return pd.Series(model.predict_proba(vec.transform(test["symbol"]))[:, 1],
+                     index=test.index)
+
+
 def positions(df: pd.DataFrame, scores: pd.Series, threshold: float,
               days: dict[str, pd.DatetimeIndex]) -> tuple[dict[str, pd.Series], int]:
     """Hold 1 on decision dates entry-1 .. entry+3: with next_open fills that
@@ -179,16 +190,24 @@ def main(argv: list[str] | None = None) -> int:
     threshold = float(np.quantile(fit_predict(fit_on, fit_on, C, mf), 2 / 3))
     scores = fit_predict(fit_on, test, C, mf)
     res = ts.pass_bar(scores, test)
+    res_text = ts.pass_bar(ts.demean_within(scores, test), test)
+    res_sym = ts.pass_bar(symbol_only_scores(fit_on, test, C), test)
     net = daily_series(test, scores, threshold, bars)
-    config = {"C": C, "max_features": mf, "threshold": threshold, **res}
+    config = {"C": C, "max_features": mf, "threshold": threshold, **res,
+              "text_only": res_text, "symbol_only": res_sym}
     if not args.holdout:
         config["grid"] = grid
     ledger.record("text_signal_b", variant, net, config)
-    verdict = "PASS" if res["passed"] else "FAIL"
-    print(f"{variant}: {verdict}  ic={res['ic']:+.4f} [{res['ic_lo']:+.4f}, "
-          f"{res['ic_hi']:+.4f}]  tercile_spread={res['tercile_spread']:+.5f}  n={res['n']}")
-    if res.get("note"):
-        print(f"note: {res['note']}")
+    verdict = "PASS" if res["passed"] and res_text["passed"] else "FAIL"
+    for label, r in (("", res), (" text-only", res_text),
+                     (" symbol-only", res_sym)):
+        print(f"{variant}{label}: ic={r['ic']:+.4f} "
+              f"[{r['ic_lo']:+.4f}, {r['ic_hi']:+.4f}] "
+              f"tercile_spread={r['tercile_spread']:+.5f} n={r['n']}")
+    print(f"{variant}: {verdict}")
+    for r in (res, res_text, res_sym):
+        if r.get("note"):
+            print(f"note: {r['note']}")
     return 0
 
 

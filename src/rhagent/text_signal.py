@@ -134,6 +134,13 @@ def split(df: pd.DataFrame, name: str) -> pd.DataFrame:
     return df[(day >= start) & (day <= end) & (df["label_end"] < limit)]
 
 
+def demean_within(scores: pd.Series, df: pd.DataFrame) -> pd.Series:
+    """Scores minus each symbol's mean score over this evaluation set -- strips
+    company-identity tilt so only within-stock ranking counts."""
+    s = scores.reindex(df.index)
+    return s - s.groupby(df["symbol"]).transform("mean")
+
+
 def _ic(s: np.ndarray, y: np.ndarray) -> float:
     return float(pd.Series(s).rank(method="average")
                  .corr(pd.Series(y).rank(method="average")))
