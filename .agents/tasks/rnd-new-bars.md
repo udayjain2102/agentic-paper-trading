@@ -10,7 +10,9 @@ NVIDIA calls. The owner picks which idea (if any) is queued.
 | 2. Codex gate 1 on v1 | three runs, `codex-companion.mjs task --prompt-file`, review only; `git status` clean after |
 | Bars revised (v2) | commit `56f4d4ab`; each objection below marked accepted / partial / rejected |
 | Codex gate 1 round 2, earnings v2 only | FAIL: 6 of 10 closed, 4 open, 3 new; `git status` clean after |
-| Earnings v3 | this commit; not re-reviewed |
+| Earnings v3 | commits `db3654e1`, `15baf9ab` |
+| Codex gate 1 round 3, earnings v3 (owner asked via parent session) | FAIL: 3 still open, 2 new; `git status` clean after |
+| Earnings v4 | **not written: on hold** (see round 3) |
 
 Gate-1 verdicts on v1: **all three FAIL.** Codex agreed with the do-not-pick
 recommendations for reversal and 12-1. v2 has not been re-reviewed by Codex
@@ -80,9 +82,27 @@ Closed: #1, #3, #4, #5, #6, #10.
 | new | NAV-based entries can need borrowing | B | **Accepted.** Each position = 1/64 of starting capital, no reinvestment; max 64 open ⇒ no borrowing; cash-ledger assertion and the 32-doubling test. |
 | new | Missing entry/exit open leaves P&L undefined | B | **Accepted.** Missing entry → event dropped; missing exit → next available open, logged; > 1% affected → inconclusive; both cases tested. |
 
-Status: **v3 not re-reviewed; gate 1 not passed.** Every round-2 objection
-is accepted in v3, so nothing Claude rejected is left open. Gate 1 passes
-only after Codex reviews v3.
+### Round 3 (Codex on v3, 2026-12-03): FAIL
+
+Closed: #2, #7, #8, judge date.
+
+| # | Still open / new (Codex) | Sev. | Response |
+|---|---|---|---|
+| 9 | Coverage is recorded but has no tolerance or consequence; 21-session blocks split holds that start one session apart | B | Pending: on hold. |
+| NAV | Loss-and-refill: 32 slots halve, 64 new entries need $64k with $48k cash; ledger can run a deficit | B | Pending: on hold. |
+| Missing price | An exit open missing on J itself (0.2% of events) has no as-of-J outcome | B | Pending: on hold. |
+| new | Hedged paired-Sharpe line can pass on entry *timing* alone (all events +1.5% hedged, different start clustering) | B | Pending: on hold. Likely fix: make line 0 an event-return comparison, not a Sharpe difference. |
+| new | Hedge size undefined when an overlapping filing extends a hold with a new β | B | Pending: on hold. |
+
+**Hold (2026-12-03):** session `local_8d7003db` ("R&D team creation")
+reported that the owner already picked earnings 8-K drift with option B
+(forward only), and that a separate version on the main checkout
+(`text-signal-model`, uncommitted, `.agents/tasks/earnings-8k-drift.md`) has
+been through gate 1 rounds 1–6. Claude confirmed both files exist. Round 3
+here was already running and is recorded; **no v4 is written and no further
+round is run until the owner says which version carries on.** If this
+version is dropped, the round-3 objections above may still apply to the
+other one.
 
 ## Idea 3 — 12-1 relative strength: FAIL (v1)
 
