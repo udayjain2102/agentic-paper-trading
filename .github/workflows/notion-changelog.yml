@@ -1,0 +1,30 @@
+name: notion-changelog
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notion-changelog-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  changelog:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Log merged PR to Notion Change Log
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_CHANGELOG_DS: 42cd2b7a-8bb0-81a5-b641-000bb589f137
+          NOTION_THREADS_DS: 42bd2b7a-8bb0-81f3-8b9f-000bd0132466
+          NOTION_PROJECT_PAGE: 3a6d2b7a-8bb0-81c7-84a2-c30aee5e51ff
+        run: python3 scripts/notion_changelog.py
