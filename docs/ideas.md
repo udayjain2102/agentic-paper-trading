@@ -103,39 +103,6 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
 - Log:
   - 2026-09-03 · first scored day on `paper-state` (README says started 2026-09-04)
 
-### text_signal — Stage B validation passed the original bar; bar tightened 2026-12-04, full-cache rerun pending; hold-out sealed
-
-- Bar: `docs/superpowers/specs/2026-11-22-text-signal-model-design.md`,
-  "Pass bar". Hold-out is 2022-01-01 to 2025-05-31, scored once with
-  `experiments/text_signal_b.py --holdout`. Tightened 2026-12-04 (two added
-  lines, see the Log); full text in `.agents/tasks/text-signal-stage-b.md`,
-  not on main yet.
-- Warnings:
-  - 2026-11-22 · the 65 names are today's large caps over the whole window, so
-    any backtest figure is an upper bound.
-  - 2026-12-04 · the validation pass is company identity, not filing text:
-    a symbol-only model scores the same (IC +0.071 vs +0.070 for the text
-    model), and text scores demeaned within symbol give IC +0.021 with a CI
-    that crosses 0. (Codex notes that +0.021 demeaned the scores only, a
-    different statistic from the one in the tightened bar.)
-  - 2026-12-04 · commit `97a85c36` on `text-signal-b` pre-registers a weaker
-    hold-out gate (scores-only within-symbol demeaning, no paired ΔIC) that
-    does not match the tightened bar. Do not run `--holdout` under it.
-- Log:
-  - 2026-11-22 · spec and Stage B plan written; staged B → A chosen by the user
-  - 2026-11-22 · EDGAR fetch, labels, splits, pass bar and Stage B harness built
-    (branch `text-signal-model`) → validation
-  - 2026-12-03 · Stage B pre-run fixes landed on `text-signal-b`. There were no
-    `text_signal_b` rows in `experiments/results.jsonl` for validation or hold-out.
-  - 2026-12-04 · validation (2019–2021, n=3111) passed all 8 grid points on the
-    original bar; best C=10, mf=100k, IC +0.070 [+0.028, +0.116].
-  - 2026-12-04 · owner tightened the bar, Codex wrote the lines: a pass also
-    needs within-symbol IC with CI lower bound > 0, and paired ΔIC vs the
-    symbol-only model with point and CI lower bound > 0. Reported ΔIC is about
-    −0.001. A partial check on n=436 fails both new lines. Retirement waits for
-    the rerun on the full filings cache (running in another session). Hold-out
-    stays sealed.
-
 ### earnings_8k_drift — parked, future update (owner 2026-12-04); bar frozen, not built
 
 - Bar: `docs/superpowers/specs/2026-12-03-earnings-8k-drift-design.md`, frozen
@@ -181,6 +148,9 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
 
 ## Retired
 
+- 2026-12-04 · `text_signal` · fails the tightened bar on the full filings
+  cache (within-symbol IC and paired ΔIC vs symbol-only both fail); the text
+  adds nothing beyond company identity. Hold-out never scored. Full entry below.
 - 2026-12-04 · market-relative reversal · v1 bar failed Codex gate 1; v2 bar
   never re-reviewed, the recommendation was not to pick it, and the owner
   retired it. Never scored. Drafts kept on branch `claude/rnd-new-bars-39d0f7`
@@ -194,3 +164,44 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
 - 2026-12-03 · `momentum` · only used as a test fixture.
 - 2026-11-13 · `trade_filter`, `trade_filter_split` · failed their bars
   (see `experiments/README.md`).
+
+### text_signal — retired 2026-12-04 (owner): fails the tightened bar on the full cache; hold-out never scored
+
+- Bar: `docs/superpowers/specs/2026-11-22-text-signal-model-design.md`,
+  "Pass bar". Hold-out is 2022-01-01 to 2025-05-31, scored once with
+  `experiments/text_signal_b.py --holdout`. Tightened 2026-12-04 (two added
+  lines, see the Log); full text in `.agents/tasks/text-signal-stage-b.md`,
+  not on main yet.
+- Warnings:
+  - 2026-11-22 · the 65 names are today's large caps over the whole window, so
+    any backtest figure is an upper bound.
+  - 2026-12-04 · the validation pass is company identity, not filing text:
+    a symbol-only model scores the same (IC +0.071 vs +0.070 for the text
+    model), and text scores demeaned within symbol give IC +0.021 with a CI
+    that crosses 0. (Codex notes that +0.021 demeaned the scores only, a
+    different statistic from the one in the tightened bar.)
+  - 2026-12-04 · commit `97a85c36` on `text-signal-b` pre-registers a weaker
+    hold-out gate (scores-only within-symbol demeaning, no paired ΔIC) that
+    does not match the tightened bar. Do not run `--holdout` under it.
+- Log:
+  - 2026-11-22 · spec and Stage B plan written; staged B → A chosen by the user
+  - 2026-11-22 · EDGAR fetch, labels, splits, pass bar and Stage B harness built
+    (branch `text-signal-model`) → validation
+  - 2026-12-03 · Stage B pre-run fixes landed on `text-signal-b`. There were no
+    `text_signal_b` rows in `experiments/results.jsonl` for validation or hold-out.
+  - 2026-12-04 · validation (2019–2021, n=3111) passed all 8 grid points on the
+    original bar; best C=10, mf=100k, IC +0.070 [+0.028, +0.116].
+  - 2026-12-04 · owner tightened the bar, Codex wrote the lines: a pass also
+    needs within-symbol IC with CI lower bound > 0, and paired ΔIC vs the
+    symbol-only model with point and CI lower bound > 0. Reported ΔIC is about
+    −0.001. A partial check on n=436 fails both new lines. Retirement waits for
+    the rerun on the full filings cache (running in another session). Hold-out
+    stays sealed.
+  - 2026-12-04 · full-cache rerun (20,942 filings, 3,111 validation rows,
+    63 symbols, 36 months; locked C=10, mf=100k, no grid re-pick): pooled IC
+    +0.0704 [+0.0275, +0.1158] pass; tercile spread +0.00753 pass; within-symbol
+    IC +0.0541 [−0.0479, +0.1654] FAIL; paired ΔIC vs symbol-only −0.0010
+    [−0.0404, +0.0375] FAIL. Codex, an independent script and
+    `ts.tightened_bar` agree to 4 dp. The filing text adds nothing beyond
+    company identity. Hold-out gate fixed (`001d7f7e`, `text-signal-b`) and
+    never run → retired (owner sign-off 2026-12-04)
