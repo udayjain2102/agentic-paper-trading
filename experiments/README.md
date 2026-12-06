@@ -37,3 +37,14 @@ and never delete a row.
 | 2026-11-13 | `trade_filter_split`: same filter, trained on 1995-2009 then fine-tuned on later years; tested on held-out 2020 to 2025-05 (10-year fine-tune) and 2025 onward (15-year fine-tune) | Beat the unfiltered rule's Sharpe, CI of the difference above zero | **Failed.** Held-out 2020 to 2025-05: 0.30 fine-tuned vs 0.36 unfiltered (diff -0.06, CI -0.34 to +0.20). Fine-tuning helped the model a little relative to leaving it un-tuned (+0.06, CI -0.34 to +0.43), not enough to matter. |
 | 2026-11-13 | `other_markets`: the locked rule, nothing re-tuned, on 200 other US stocks and 60 Hong Kong stocks, 2006 to 2025-05 | None set: this measures how much of the edge is specific to the 65 chosen names | Unfiltered rule: Sharpe 0.38 (CI -0.03 to 0.81) on other US stocks, 0.23 in Hong Kong at 7bp and 0.09 at 20bp. Conviction overlay: 0.16 on other US stocks and negative in Hong Kong. The edge is weaker off the chosen universe and the overlay does not carry over. A handful of unadjusted spin-off days are in the data. |
 | 2026-11-13 | `pit_universe`: the locked rule on a stock list rebuilt every January from the prior year's dollar volume (top 65 and top 200 companies), 2003 to 2025-05 | None set: this measures how much of the fixed-list result is hindsight in choosing the names | Unfiltered rule: Sharpe 0.36 (CI 0.04 to 0.66) on the yearly top 65 and 0.42 on the yearly top 200, against 0.54 on the fixed 65. Conviction overlay: 0.30 and 0.26 against 0.45. About a third of the fixed-list Sharpe was hindsight. Delisted companies are still missing from the source, so even these are upper bounds. |
+
+## Stage B
+
+**Text-only requirement added 2026-12-04, before holdout.** On validation, a
+company-identity-only model (logistic regression on a one-hot of `symbol`)
+scored rank IC +0.071, the same as the text model's +0.070. The universe is
+today's 65 large caps, so identity carries survivorship; the text model's
+scores demeaned within symbol gave IC +0.021, 95% CI [-0.017, +0.055]. The
+pass verdict now requires both the full model and the demeaned text-only
+model to clear the bar (CI lower bound > 0 and tercile spread > 0), and each
+run also reports the symbol-only baseline for comparison.

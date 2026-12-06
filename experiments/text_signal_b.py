@@ -9,8 +9,12 @@ Prices come from a RESEARCH cache (--prices-dir, default data_long), never
 from data/ -- that is the live daily cache, and reading a deep history there
 is what hung the daily run.
 
-Pass bar (fixed before the first run): holdout Spearman rank IC 95% month-block
-bootstrap CI lower bound > 0, AND top-minus-bottom tercile mean label > 0.
+Pass bar (fixed before the first run, tightened 2026-12-04): holdout pooled
+rank IC 95% month-block bootstrap CI lower bound > 0, AND top-minus-bottom
+tercile mean label > 0, AND within-symbol rank IC CI lower bound > 0, AND
+pooled rank IC minus the symbol-only baseline's (C=10) point AND CI lower
+bound > 0. --holdout refuses unless the last b.validation ledger row records
+a tightened-bar pass.
 
     PYTHONPATH=src uv run --with-requirements requirements.txt --with scikit-learn \
         python experiments/text_signal_b.py            # tune on validation
@@ -56,6 +60,18 @@ def fit_predict(train: pd.DataFrame, test: pd.DataFrame, C: float,
     X = lambda d: hstack([tfidf.transform(d["text"]), items.transform(d["items"])]).tocsr()  # noqa: E731
     model = LogisticRegression(C=C, max_iter=2000).fit(X(train), train["label"] > 0)
     return pd.Series(model.predict_proba(X(test))[:, 1], index=test.index)
+
+
+def symbol_only_scores(fit_on: pd.DataFrame, test: pd.DataFrame,
+                       C: float = 10.0) -> pd.Series:
+    """Identity baseline: logistic regression on a one-hot of `symbol`, fit on
+    fit_on only, C fixed at 10 (not the text model's tuned C). On a fixed
+    large-cap universe this is survivorship, not signal."""
+    vec = CountVectorizer(token_pattern=r"[^ ]+", binary=True).fit(fit_on["symbol"])
+    model = LogisticRegression(C=C, max_iter=2000).fit(
+        vec.transform(fit_on["symbol"]), fit_on["label"] > 0)
+    return pd.Series(model.predict_proba(vec.transform(test["symbol"]))[:, 1],
+                     index=test.index)
 
 
 def positions(df: pd.DataFrame, scores: pd.Series, threshold: float,
@@ -149,8 +165,14 @@ def main(argv: list[str] | None = None) -> int:
                    help="research price cache (<SYM>.csv); never data/")
     args = p.parse_args(sys.argv[1:] if argv is None else argv)
 
+    holdout_cfg = None
     if args.holdout:
         _refuse_if_holdout_done()
+        holdout_cfg = _last_validation()
+        if holdout_cfg.get("tightened", {}).get("passed") is not True:
+            sys.exit("--holdout refused: the last b.validation ledger row has "
+                     "no tightened-bar pass (config['tightened']['passed'] is "
+                     "not true); re-run the validation pass first")
         # The once-only holdout run computes holdout labels; the validation run
         # seals them via label_end_before.
         bars, df = _load(args.prices_dir)
@@ -171,24 +193,35 @@ def main(argv: list[str] | None = None) -> int:
         C, mf = best["C"], best["max_features"]
         fit_on, test, variant = train, val, "b.validation"
     else:
-        cfg = _last_validation()
-        C, mf = cfg["C"], cfg["max_features"]
+        C, mf = holdout_cfg["C"], holdout_cfg["max_features"]
         fit_on, test, variant = pd.concat([train, val]), ts.split(df, "holdout"), "b.holdout"
         print(f"holdout={len(test)} using validation-chosen C={C} max_features={mf}")
 
     threshold = float(np.quantile(fit_predict(fit_on, fit_on, C, mf), 2 / 3))
     scores = fit_predict(fit_on, test, C, mf)
     res = ts.pass_bar(scores, test)
+    sym_scores = symbol_only_scores(fit_on, test)
+    res_sym = ts.pass_bar(sym_scores, test)
+    tight = ts.tightened_bar(scores, sym_scores, test)
     net = daily_series(test, scores, threshold, bars)
-    config = {"C": C, "max_features": mf, "threshold": threshold, **res}
+    config = {"C": C, "max_features": mf, "threshold": threshold, **res,
+              "tightened": tight, "symbol_only": res_sym}
     if not args.holdout:
         config["grid"] = grid
     ledger.record("text_signal_b", variant, net, config)
-    verdict = "PASS" if res["passed"] else "FAIL"
-    print(f"{variant}: {verdict}  ic={res['ic']:+.4f} [{res['ic_lo']:+.4f}, "
-          f"{res['ic_hi']:+.4f}]  tercile_spread={res['tercile_spread']:+.5f}  n={res['n']}")
-    if res.get("note"):
-        print(f"note: {res['note']}")
+    verdict = "PASS" if tight["passed"] else "FAIL"
+    print(f"{variant} tightened bar:")
+    print(f"  line1 pooled IC:          {tight['ic']:+.4f} "
+          f"[{tight['ic_lo']:+.4f}, {tight['ic_hi']:+.4f}]")
+    print(f"  line2 tercile spread:     {tight['tercile_spread']:+.5f}")
+    print(f"  line3 within-symbol IC:   {tight['within_ic']:+.4f} "
+          f"[{tight['within_lo']:+.4f}, {tight['within_hi']:+.4f}]")
+    print(f"  line4 dIC vs symbol-only: {tight['d_ic']:+.4f} "
+          f"[{tight['d_ic_lo']:+.4f}, {tight['d_ic_hi']:+.4f}]")
+    print(f"{variant}: {verdict}")
+    for r in (res, res_sym, tight):
+        if r.get("note"):
+            print(f"note: {r['note']}")
     return 0
 
 
