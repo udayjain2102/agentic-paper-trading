@@ -209,15 +209,16 @@ What the Overview tab shows:
 
 - A staleness banner: last scored session, the latest bar in the price cache,
   and how many weekday sessions behind today that is (red past 2).
-- The four judged records with their bar criteria evaluated provisionally
-  (MET/SHORT — judgment happens on the judge date), a days meter projected to
-  the judge date, shared-day head-to-head comparisons, and the excluded-day
-  rate for the agent records.
-- The hypothesis pipeline, read from `bars.yaml` at the repo root. It is
-  hand-edited; the dashboard only reads it, and a stage advances only by a
-  commit citing evidence.
-- The experiments ledger summary (runs recorded, how many have a bootstrap
-  Sharpe CI lower bound above zero) and a short activity log.
+- A plain-language answer at the top of the Overview gives the mean-reversion
+  rule’s verdict or judgment date and compares it with the AI agent on the
+  days both were scored. When cached SPY prices are available, it also compares
+  the rule’s after-cost return with S&P 500 buy-and-hold over its scored window.
+- The four paper-trading records show scored-day progress and returns on shared
+  days. Criteria say “on track,” “behind,” or “can’t pass.” A record that can
+  no longer meet a requirement shows “Can no longer pass” and the reason.
+- The collapsed **Behind the scenes** section contains the hypothesis pipeline
+  from `bars.yaml`, the experiments ledger summary, the activity log, how skipped
+  days are counted, and the link to GitHub Actions run and cancellation history.
 
 ## Safety
 

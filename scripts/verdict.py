@@ -21,6 +21,9 @@ sys.path.insert(0, str(ROOT / "src"))
 import pandas as pd  # noqa: E402
 import yaml  # noqa: E402
 
+from rhagent.bar_lock import (  # noqa: E402
+    EXCLUDED_LIMIT, MAX_DRAWDOWN, date_detail, locked, sessions_left,
+)
 from rhagent.evaluate_robust import bootstrap_sharpe_ci  # noqa: E402
 
 RECORDS = ("mean_reversion_real", "agent", "agent_ctx")
@@ -31,7 +34,7 @@ JUDGE_DATES = {
 }
 MIN_DAYS = {"mean_reversion_real": 110, "agent": 90, "agent_ctx": 90}
 AGENT_RECORDS = {"agent", "agent_ctx"}
-EXCLUDED_LIMIT = 0.10
+_DRAWDOWN_TOLERANCE = 1e-12
 
 
 def _metrics(s: pd.Series) -> dict:
@@ -95,8 +98,8 @@ def judge(series: dict[str, pd.Series],
                 _line("sharpe_ci_lower", "Sharpe CI lower", m["sharpe_lo"],
                       "> 0",
                       m["sharpe_lo"] is not None and m["sharpe_lo"] > 0),
-                _line("maxdd", "max drawdown", m["maxdd"], ">= -3.00%",
-                      m["maxdd"] >= -0.03 - 1e-12),
+                _line("maxdd", "max drawdown", m["maxdd"], f">= {MAX_DRAWDOWN:.2%}",
+                      m["maxdd"] >= MAX_DRAWDOWN - _DRAWDOWN_TOLERANCE),
             ]
         elif name == "agent":
             if have_rule:
@@ -149,78 +152,11 @@ def judge(series: dict[str, pd.Series],
     return results
 
 
-def _pos_frames(record_dir: Path) -> dict[str, pd.DataFrame]:
-    frames = {}
-    for path in sorted(record_dir.glob("pos_*.csv")):
-        df = pd.read_csv(path, parse_dates=["date"]).set_index("date").sort_index()
-        if len(df):
-            frames[path.stem.removeprefix("pos_")] = df
-    return frames
-
-
 def _excluded_detail(record_dir: Path, run: dict, returns: pd.Series,
                      *, state: Path | None = None) -> dict:
-    frames = _pos_frames(record_dir)
-    bar_paths = {sym: state / "data" / f"{sym}.csv" for sym in run.get("symbols", [])} \
-        if state is not None else {}
-    from_bars = bool(bar_paths) and all(path.is_file() for path in bar_paths.values())
-    empty = {"num": 0, "den": 0, "dates": [], "ever_failed": (0, None),
-             "missing_from_returns": None, "last_pos": None, "from_bars": from_bars}
-    if not frames:
-        return empty
-
-    all_dates = set().union(*(set(df.index) for df in frames.values()))
-    start_raw = run.get("start")
-    start = pd.Timestamp(start_raw) if start_raw else None
-    last_pos = max(df.index.max() for df in frames.values())
-    bar_dates = {
-        sym: pd.DatetimeIndex(pd.read_csv(path, usecols=["date"],
-                                          parse_dates=["date"])["date"])
-        .unique().sort_values()
-        for sym, path in bar_paths.items()
-    } if from_bars else {}
-    candidate_dates = set().union(*bar_dates.values()) if from_bars else all_dates
-    candidates = {d for d in candidate_dates
-                  if (start is None or d >= start) and d <= last_pos}
-    sorted_candidates = sorted(candidates)
-    cand_rank = {d: i for i, d in enumerate(sorted_candidates)}
-
-    excluded: set = set()
-    for sym, df in frames.items():
-        idx = df.index
-        status = df["status"] if "status" in df.columns else \
-            pd.Series("legacy", index=idx)
-        if from_bars:
-            if sym not in bar_dates:
-                continue
-            bars = bar_dates[sym]
-            idx = bars[(bars >= idx.min()) & (bars <= last_pos)]
-            missing = ~idx.isin(df.index)
-            status = status.reindex(idx)
-            unsettled = (status == "failed").to_numpy() | missing
-        else:
-            unsettled = (status == "failed").to_numpy()
-        excluded |= set(idx[(status != "ok").to_numpy()])
-        succ_locs = unsettled.nonzero()[0] + 1
-        succ_locs = succ_locs[succ_locs < len(idx)]
-        if len(succ_locs):
-            excluded |= set(idx.take(succ_locs))
-        if from_bars:
-            continue
-        # Cap-skipped dates: forward.py omits them from pos_<SYM>.csv entirely,
-        # so a candidate date inside this symbol's pos range but absent from
-        # its index was skipped; its successor is held out too.
-        pos_dates = set(idx)
-        lo, hi = idx.min(), last_pos
-        skipped = [d for d in sorted_candidates
-                   if lo <= d <= hi and d not in pos_dates]
-        excluded |= set(skipped)
-        for d in skipped:
-            j = cand_rank[d] + 1
-            if j < len(sorted_candidates):
-                excluded.add(sorted_candidates[j])
-    excluded &= candidates
-
+    detail = date_detail(record_dir, run, returns,
+                         data_dir=state / "data" if state is not None else None)
+    candidates = detail["candidates"]
     ever_failed_dates = set()
     decisions = record_dir / "decisions.jsonl"
     if decisions.exists():
@@ -237,20 +173,10 @@ def _excluded_detail(record_dir: Path, run: dict, returns: pd.Series,
                 continue
             if d in candidates:
                 ever_failed_dates.add(d)
-    den = len(candidates)
-    ever_frac = len(ever_failed_dates) / den if den else None
-
-    missing = None
-    if len(returns) and start is not None:
-        last_ret = returns.index.max()
-        window = {d for d in all_dates if start <= d <= last_ret}
-        missing = len(window - set(returns.index))
-
-    return {"num": len(excluded), "den": den,
-            "dates": sorted(excluded),
-            "ever_failed": (len(ever_failed_dates), ever_frac),
-            "missing_from_returns": missing, "last_pos": last_pos,
-            "from_bars": from_bars}
+    den = detail["den"]
+    detail["ever_failed"] = (len(ever_failed_dates),
+                             len(ever_failed_dates) / den if den else None)
+    return detail
 
 
 def _fixed_returns(bars: pd.DataFrame, pos: pd.Series, cost_bps: float) -> pd.Series:
@@ -311,11 +237,6 @@ def _sharpe_ci(m: dict) -> str:
     return f"[{m['sharpe_lo']:.3f}, {m['sharpe_hi']:.3f}]"
 
 
-def _sessions_left(last: pd.Timestamp, judge_date: date) -> int:
-    # Weekdays include market holidays, giving a conservative upper bound.
-    return len(pd.bdate_range(last + pd.Timedelta(days=1), judge_date))
-
-
 def _line_status(name: str, line: dict, judge_date: date, today: date,
                  info: dict) -> tuple[str, str | None]:
     """Return the display status and, for a locked line, its explanation."""
@@ -326,24 +247,32 @@ def _line_status(name: str, line: dict, judge_date: date, today: date,
 
     key = line["key"]
     value = line["value"]
-    if key == "maxdd":
+    if key == "maxdd" and locked(key, max_drawdown=value,
+                                 drawdown_tolerance=_DRAWDOWN_TOLERANCE):
         eq = (1.0 + info["series"]).cumprod()
         reached = (eq / eq.cummax() - 1.0).idxmin().date()
         return "FAILED (locked)", (f"it fell {-value:.2%} from its peak "
-                                  f"on {reached}, beyond the 3% limit.")
+                                  f"on {reached}, beyond the {abs(MAX_DRAWDOWN):.0%} limit.")
     if key == "days" and value:
-        sessions = _sessions_left(info["series"].index.max(), judge_date)
+        detail = info["calendar"]
+        sessions = sessions_left(detail, info["series"], judge_date)
+        recoverable = sum(d.date() <= judge_date for d in detail["reachable"])
         minimum = MIN_DAYS[name]
-        if value + sessions < minimum:
+        if locked(key, days=value + recoverable, required_days=minimum,
+                  remaining_bdays=sessions):
+            gaps = f" and {recoverable} recoverable gaps" if recoverable else ""
             return "FAILED (locked)", (f"it has {value} scored days and at most "
                                       f"{sessions} sessions left before "
-                                      f"{judge_date}, short of {minimum}.")
+                                      f"{judge_date}{gaps}, short of {minimum}.")
     if key == "excluded" and info["excluded"]["last_pos"] is not None:
-        sessions = _sessions_left(info["excluded"]["last_pos"], judge_date)
-        maximum = value["candidate"] + sessions
-        if value["excluded"] >= EXCLUDED_LIMIT * maximum:
-            return "FAILED (locked)", (f"{value['excluded']} excluded days "
-                                      f"already reach 10% of the most candidate "
+        detail = info["excluded"]
+        sessions = sessions_left(detail, info["series"], judge_date)
+        permanent = len(detail["permanent"])
+        if locked(key, excluded=permanent, candidate=value["candidate"],
+                  remaining_bdays=sessions):
+            maximum = value["candidate"] + sessions
+            return "FAILED (locked)", (f"{permanent} excluded days "
+                                      f"already reach {EXCLUDED_LIMIT:.0%} of the most candidate "
                                       f"days possible by {judge_date} ({maximum}).")
     return "SHORT", None
 
@@ -453,41 +382,62 @@ def _line_pass(result: dict, key: str) -> bool:
     return False
 
 
-def _print_overall(results: dict, today: date) -> None:
+def _print_overall(results: dict, today: date,
+                   statuses: dict[str, list[str]] | None = None) -> None:
     print("== overall ==")
     involved = [name for name in RECORDS if name in results]
     if any(today < results[name]["judge_date"] for name in involved):
         print("PREVIEW, not the judgment (one or more records are before their "
               "judge date)")
 
-    rule = results.get("mean_reversion_real")
-    agent = results.get("agent")
-    if rule is not None and agent is not None:
-        if rule["pass"] and agent["pass"]:
+    statuses = statuses or {}
+
+    def settled_pass(name: str) -> bool | None:
+        result = results.get(name)
+        if result is not None:
+            if today >= result["judge_date"]:
+                return result["pass"]
+            if "FAILED (locked)" in statuses.get(name, []):
+                return False
+        return None
+
+    if "mean_reversion_real" in results:
+        rule_pass = settled_pass("mean_reversion_real")
+        agent_pass = settled_pass("agent")
+        have_agent = "agent" in results
+        if rule_pass is False:
+            if agent_pass:
+                print("agent PASS + rule FAIL -> nothing goes live")
+            print("rule FAIL -> no evidence of edge; the daily run stops; no "
+                  "new strategy search without a new bar")
+            if have_agent and agent_pass is None:
+                print("The agent outcome is not settled yet.")
+        elif rule_pass is None:
+            print("The rule outcome is not settled yet.")
+            if have_agent and agent_pass is None:
+                print("The agent outcome is not settled yet.")
+        elif have_agent and agent_pass is None:
+            print("The agent outcome is not settled yet.")
+        elif not have_agent:
+            print("rule PASS (agent record absent)")
+        elif agent_pass:
             print("both PASS -> agent gets rung 4; the rule stays running as "
                   "the control")
-        elif rule["pass"]:
+        else:
             print("rule PASS + agent FAIL -> rule gets rung 4; the agent tick "
                   "is removed from scripts/paper_cron.sh")
-        elif agent["pass"]:
-            print("agent PASS + rule FAIL -> nothing goes live")
-            print("rule FAIL -> no evidence of edge; the daily run stops; no "
-                  "new strategy search without a new bar")
-        else:
-            print("rule FAIL -> no evidence of edge; the daily run stops; no "
-                  "new strategy search without a new bar")
-    elif rule is not None:
-        if rule["pass"]:
-            print("rule PASS (agent record absent)")
-        else:
-            print("rule FAIL -> no evidence of edge; the daily run stops; no "
-                  "new strategy search without a new bar")
+    elif "agent" in results and settled_pass("agent") is None:
+        print("The agent outcome is not settled yet.")
 
     ctx = results.get("agent_ctx")
     if ctx is not None:
         p2 = _line_pass(ctx, "rule_shared")
         p4 = _line_pass(ctx, "agent_shared")
-        if not p4:
+        # Even if the record is locked on days or exclusions, criterion 4
+        # can still change and determines the control outcome.
+        if today < ctx["judge_date"]:
+            print("The agent_ctx control outcome is not settled yet.")
+        elif not p4:
             print("agent_ctx fails criterion 4 -> market context did not help; "
                   "its tick is removed and the next experiment is news")
         elif p4 and not p2:
@@ -551,10 +501,15 @@ def main(argv=None) -> int:
               f"{state / 'journal' / 'forward'}")
         return 0
 
-    for name in [n for n in infos if n in AGENT_RECORDS]:
-        infos[name]["excluded"] = _excluded_detail(
-            infos[name]["dir"], infos[name]["run"], infos[name]["series"],
-            state=state)
+    for name, info in infos.items():
+        if name in AGENT_RECORDS:
+            info["excluded"] = _excluded_detail(
+                info["dir"], info["run"], info["series"], state=state)
+            info["calendar"] = info["excluded"]
+        else:
+            info["calendar"] = date_detail(
+                info["dir"], info["run"], info["series"],
+                data_dir=state / "data", agent=False)
 
     series = {name: info["series"] for name, info in infos.items()}
     excluded = {name: (info["excluded"]["num"], info["excluded"]["den"])
@@ -580,7 +535,7 @@ def main(argv=None) -> int:
         if name in results:
             _print_record(name, results[name], infos[name], corrected,
                           corrected_note, today, statuses[name])
-    _print_overall(results, today)
+    _print_overall(results, today, statuses)
     _caveats()
     return 0
 
