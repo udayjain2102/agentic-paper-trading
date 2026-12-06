@@ -32,10 +32,11 @@ entries:
     evidence:
       - journal/forward/mean_reversion/
   - id: text_signal
-    stage: spec
+    stage: retired
     spec: docs/superpowers/specs/2026-11-22-text-signal-model-design.md
     evidence:
-      - spec on branch (not yet on main)
+      - docs/ideas.md (Retired, 2026-12-04)
+      - PR #91
   - id: model
     stage: retired
     evidence:

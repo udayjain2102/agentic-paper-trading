@@ -183,6 +183,12 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
   - 2026-12-04 · commit `97a85c36` on `text-signal-b` pre-registers a weaker
     hold-out gate (scores-only within-symbol demeaning, no paired ΔIC) that
     does not match the tightened bar. Do not run `--holdout` under it.
+  - 2026-12-04 · the tightened bar was written after validation had already
+    passed the original bar, and it was scored on the same 3,111 validation
+    rows. That breaks this board's "bar before data" rule, so the fail is a
+    post-hoc check, not a pre-registered one. The retirement is the owner's
+    decision on that evidence. A future text variant needs a new entry with
+    its own bar, written before any data is scored.
 - Log:
   - 2026-11-22 · spec and Stage B plan written; staged B → A chosen by the user
   - 2026-11-22 · EDGAR fetch, labels, splits, pass bar and Stage B harness built
