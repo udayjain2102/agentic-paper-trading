@@ -1,5 +1,5 @@
 {
-  "cash_usd": 4139.066637415495,
+  "cash_usd": 3639.0666374154953,
   "date": "2026-12-08",
   "positions": {
     "ADBE": {
@@ -17,6 +17,14 @@
     "MS": {
       "cost_basis_usd": 250.0,
       "shares": 1.4944109631973024
+    },
+    "MSFT": {
+      "cost_basis_usd": 250.0,
+      "shares": 0.5451730292148058
+    },
+    "NOW": {
+      "cost_basis_usd": 250.0,
+      "shares": 2.994370659919342
     }
   },
   "realized_pnl_today_usd": 13.97482428216071
