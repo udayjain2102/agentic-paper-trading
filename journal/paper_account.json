@@ -1,23 +1,23 @@
 {
-  "cash_usd": 4125.091813133334,
-  "date": "2026-12-04",
+  "cash_usd": 4139.066637415495,
+  "date": "2026-12-08",
   "positions": {
-    "ABBV": {
-      "cost_basis_usd": 250.0,
-      "shares": 0.8753501213490437
-    },
-    "ABT": {
-      "cost_basis_usd": 250.0,
-      "shares": 2.448340010828047
-    },
     "ADBE": {
       "cost_basis_usd": 250.0,
       "shares": 1.1477893705625093
     },
+    "AVGO": {
+      "cost_basis_usd": 250.0,
+      "shares": 0.805879695107537
+    },
     "BAC": {
       "cost_basis_usd": 250.0,
       "shares": 5.2642659752390895
+    },
+    "MS": {
+      "cost_basis_usd": 250.0,
+      "shares": 1.4944109631973024
     }
   },
-  "realized_pnl_today_usd": -27.919672890649025
+  "realized_pnl_today_usd": 13.97482428216071
 }
