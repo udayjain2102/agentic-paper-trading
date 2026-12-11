@@ -10698,3 +10698,133 @@
 {"date": "2026-12-08", "symbol": "VZ", "target": 1.0, "reason": "agent: Top-decile 5d momentum rank, positive trend, maintain long position.", "status": "ok"}
 {"date": "2026-12-08", "symbol": "WFC", "target": -1.0, "reason": "agent: Negative momentum, below-median rank, weak breadth; maintain short position.", "status": "ok"}
 {"date": "2026-12-08", "symbol": "WMT", "target": -1.0, "reason": "agent: Negative 5d momentum and weak breadth support maintaining short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "AAPL", "target": 0.0, "reason": "agent: Weak market breadth and mediocre momentum rank; stay flat.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "ABBV", "target": 1.0, "reason": "agent: Rank 5/65 momentum; positive 5d vs negative SPY, weak breadth.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "ABT", "target": 0.0, "reason": "agent: Negative 5d momentum and weak breadth warrant de-risking from long.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "ADBE", "target": -1.0, "reason": "agent: Negative momentum, weak relative rank, poor breadth; hold short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "AMD", "target": -1.0, "reason": "agent: Negative momentum, weak rank 55/65, breadth low; stay short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "AMGN", "target": 0.0, "reason": "agent: Negative 5d momentum and weak breadth outweigh decent rank; reduce long.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "AMZN", "target": -1.0, "reason": "agent: Negative 5d momentum, weak breadth, below-median rank; short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "AVGO", "target": -1.0, "reason": "agent: Weak relative momentum, negative trend, poor breadth; maintain short position.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "AXP", "target": -1.0, "reason": "agent: Negative momentum, weak breadth, below-median rank; maintain short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "BA", "target": -1.0, "reason": "agent: Negative momentum, weak rank, poor breadth; maintain short position.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "BAC", "target": -1.0, "reason": "agent: Negative momentum, weak rank, poor breadth; maintain short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "BLK", "target": -1.0, "reason": "agent: Negative 5d momentum, weak rank, poor breadth; hold short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "BMY", "target": 0.0, "reason": "agent: Negative momentum and weak breadth; stay flat.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "C", "target": -1.0, "reason": "agent: Negative momentum, rank 57/65, weak breadth; hold short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "CAT", "target": -1.0, "reason": "agent: Negative 5d momentum, rank 41/65, weak breadth; stay short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "CMCSA", "target": 1.0, "reason": "agent: Top-3/65 momentum and positive 5d trend; hold long.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "COST", "target": 0.0, "reason": "agent: Negative 5d momentum, weak breadth, below-median rank; reduce to flat.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "CRM", "target": -1.0, "reason": "agent: Negative momentum rank 63/65 and weak breadth support short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "CSCO", "target": 1.0, "reason": "agent: Rank 1/65 5d momentum; hold long despite weak breadth.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "CVX", "target": 0.0, "reason": "agent: Negative momentum and weak breadth; stay flat on slight up day.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "DHR", "target": 1.0, "reason": "agent: Positive momentum and top-quintile rank; hold long.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "DIS", "target": 1.0, "reason": "agent: Positive momentum and top-decile rank support holding long despite weak breadth.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "GE", "target": 1.0, "reason": "agent: Rank 4/65 momentum, positive 5d, outperforming weak breadth", "status": "ok"}
+{"date": "2026-12-09", "symbol": "GILD", "target": -1.0, "reason": "agent: Negative momentum and weak breadth support maintaining short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "GOOGL", "target": -1.0, "reason": "agent: 5d momentum negative, rank weak, breadth poor; stay short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "GS", "target": -1.0, "reason": "agent: Bearish momentum, weak rank, low breadth; maintain short position.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "HD", "target": -1.0, "reason": "agent: Bearish momentum and breadth; rank below median; stay short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "HON", "target": 0.0, "reason": "agent: Slightly negative momentum, weak breadth, mid-pack rank; stay flat.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "IBM", "target": 1.0, "reason": "agent: Rank 2/65 momentum despite weak market; hold long.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "INTC", "target": -1.0, "reason": "agent: Negative momentum, weak rank, poor breadth; maintain short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "JNJ", "target": 0.0, "reason": "agent: Negative momentum, below-median rank, weak breadth; remain flat.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "JPM", "target": -1.0, "reason": "agent: Bearish momentum and weak relative strength; maintain short position.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "KO", "target": 1.0, "reason": "agent: Relative strength vs weak market; top-10 momentum rank; stay long.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "LIN", "target": -1.0, "reason": "agent: Negative 5d momentum and weak breadth; hold short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "LLY", "target": 0.0, "reason": "agent: Weak breadth and negative momentum; go flat.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "LOW", "target": 0.0, "reason": "agent: No edge: negative momentum, weak breadth, below-median rank.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "MA", "target": 1.0, "reason": "agent: Relative strength persists; rank 15/65 with positive 5d momentum.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "MCD", "target": 1.0, "reason": "agent: Strong relative momentum rank 9/65; maintain existing long position.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "MDT", "target": 0.0, "reason": "agent: Negative momentum, weak breadth, mediocre rank; stay flat.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "META", "target": 1.0, "reason": "agent: Positive 5d momentum and rank 14/65 justify holding long.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "MRK", "target": 0.0, "reason": "agent: Negative 5d momentum and weak breadth; reduce long to flat.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "MS", "target": -1.0, "reason": "agent: Negative momentum, rank 51/65, weak breadth; maintain short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "MSFT", "target": -1.0, "reason": "agent: Negative momentum, weak relative rank; hold short position.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "NFLX", "target": -1.0, "reason": "agent: Negative momentum, weak breadth, below-median rank; maintain short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "NKE", "target": -1.0, "reason": "agent: Negative momentum, weak breadth, mid-rank; maintain short position.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "NOW", "target": -1.0, "reason": "agent: Negative momentum, weak rank, poor breadth; stay short", "status": "ok"}
+{"date": "2026-12-09", "symbol": "NVDA", "target": -1.0, "reason": "agent: Bottom-ranked momentum, negative trend, weak breadth; stay short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "ORCL", "target": -1.0, "reason": "agent: Negative 5d momentum, rank 62/65 weak, maintain short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "PEP", "target": -1.0, "reason": "agent: Negative momentum, weak rank 49/65, poor breadth; maintain short position.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "PFE", "target": 0.0, "reason": "agent: Negative momentum, mediocre rank, weak breadth; exit long.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "PG", "target": 1.0, "reason": "agent: Strong relative momentum and rank; maintain long position.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "PM", "target": 1.0, "reason": "agent: Positive momentum, strong relative rank (12/65); maintain long position.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "QCOM", "target": -1.0, "reason": "agent: Negative 5d momentum, weak rank, poor breadth support short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "SBUX", "target": 0.0, "reason": "agent: Negative momentum and poor breadth; no long signal, stay flat.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "SPY", "target": -1.0, "reason": "agent: Negative 5d momentum and weak breadth favor staying short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "T", "target": -1.0, "reason": "agent: Negative 5d momentum, rank 46/65, weak breadth; short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "TMO", "target": 0.0, "reason": "agent: Negative momentum, poor breadth, mediocre rank; exit long.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "TSLA", "target": -1.0, "reason": "agent: Rank 65/65 weakest momentum; negative trend persists, keep short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "TXN", "target": -1.0, "reason": "agent: Negative 5d momentum and weak breadth favor staying short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "UNH", "target": 1.0, "reason": "agent: Relative strength rank 17/65 and positive momentum favor staying long.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "UNP", "target": -1.0, "reason": "agent: Negative momentum, weak breadth, poor relative rank; maintain short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "V", "target": 1.0, "reason": "agent: Top-decile relative momentum vs weak breadth; hold long.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "VZ", "target": 1.0, "reason": "agent: Relative strength vs market, top-15 momentum rank; hold long.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "WFC", "target": -1.0, "reason": "agent: Negative momentum, weak relative rank, poor breadth; maintain short.", "status": "ok"}
+{"date": "2026-12-09", "symbol": "WMT", "target": -1.0, "reason": "agent: Negative momentum, weak breadth, below-median rank; maintain short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "AAPL", "target": -1.0, "reason": "agent: Market downtrend, negative momentum, weak breadth; short AAPL.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "ABBV", "target": 1.0, "reason": "agent: Top-4 relative momentum; outperforming weak market, hold long.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "ABT", "target": 1.0, "reason": "agent: ABT top-decile momentum rank; long relative strength amid market weakness.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "ADBE", "target": -1.0, "reason": "agent: Bearish momentum and weak breadth justify staying short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "AMD", "target": -1.0, "reason": "agent: Bearish momentum, weak breadth, rank 64/65; maintain short position.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "AMGN", "target": 0.0, "reason": "agent: Broad market weakness and negative momentum; stay flat.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "AMZN", "target": -1.0, "reason": "agent: Market weakness and negative 5d momentum support maintaining short position.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "AVGO", "target": -1.0, "reason": "agent: Weak momentum, poor rank, broad market decline; stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "AXP", "target": -1.0, "reason": "agent: Negative momentum and weak breadth justify staying short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "BA", "target": -1.0, "reason": "agent: Negative momentum, weak relative strength, market down; maintain short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "BAC", "target": -1.0, "reason": "agent: Weak breadth, negative momentum, and downtrend favor staying short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "BLK", "target": -1.0, "reason": "agent: Market down, breadth weak, BLK momentum negative; stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "BMY", "target": 0.0, "reason": "agent: Negative momentum and weak breadth; remain flat.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "C", "target": -1.0, "reason": "agent: Market down, breadth weak, stock momentum poor; stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "CAT", "target": -1.0, "reason": "agent: Negative momentum, weak breadth, and downtrend support staying short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "CMCSA", "target": 1.0, "reason": "agent: Rank 2/65 relative momentum; positive 5d despite market drop; hold long.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "COST", "target": 0.0, "reason": "agent: Negative momentum, weak breadth; remain flat.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "CRM", "target": -1.0, "reason": "agent: Market down, breadth weak, CRM momentum poor; maintain short position.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "CSCO", "target": 1.0, "reason": "agent: Top momentum rank 1/65 with positive 5d return; maintain long.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "CVX", "target": 0.0, "reason": "agent: Negative momentum but relative strength; flat in weak market.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "DHR", "target": 0.0, "reason": "agent: Negative momentum, weak breadth, market down; exit long.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "DIS", "target": 1.0, "reason": "agent: Top-5 relative momentum; hold long through market weakness", "status": "ok"}
+{"date": "2026-12-10", "symbol": "GE", "target": 0.0, "reason": "agent: SPY down sharply, weak breadth, negative GE momentum; de-risk to flat.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "GILD", "target": -1.0, "reason": "agent: Broad market weakness and negative momentum favor staying short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "GOOGL", "target": -1.0, "reason": "agent: Market down, breadth weak, GOOGL momentum negative and low rank; remain short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "GS", "target": -1.0, "reason": "agent: Market downtrend persists; GS negative momentum, weak relative rank", "status": "ok"}
+{"date": "2026-12-10", "symbol": "HD", "target": -1.0, "reason": "agent: Market down sharply, negative momentum, weak breadth; stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "HON", "target": 0.0, "reason": "agent: Negative momentum and weak breadth; remain flat.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "IBM", "target": 1.0, "reason": "agent: Positive 5d momentum and rank 6/65 relative strength despite market weakness.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "INTC", "target": -1.0, "reason": "agent: Weak market breadth and negative momentum favor staying short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "JNJ", "target": 0.0, "reason": "agent: Broad market weakness and negative JNJ momentum; stay flat.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "JPM", "target": -1.0, "reason": "agent: Market weak, breadth poor, JPM momentum negative; hold short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "KO", "target": 1.0, "reason": "agent: KO top-quartile momentum rank 11/65; hold long on relative strength.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "LIN", "target": -1.0, "reason": "agent: Market weak, LIN momentum negative, breadth poor; stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "LLY", "target": 0.0, "reason": "agent: Negative momentum, weak rank, broad market decline; stay flat.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "LOW", "target": 0.0, "reason": "agent: Negative momentum and weak breadth; stay flat.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "MA", "target": 0.0, "reason": "agent: Broad market weak with poor breadth; MA momentum slightly negative; de-risk to flat.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "MCD", "target": 1.0, "reason": "agent: Relative strength; top-10% momentum despite broad market weakness.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "MDT", "target": 0.0, "reason": "agent: Broad market weakness and negative momentum; stay flat from current zero.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "META", "target": 1.0, "reason": "agent: Holding long; top-3 relative strength amid market weakness", "status": "ok"}
+{"date": "2026-12-10", "symbol": "MRK", "target": 0.0, "reason": "agent: Negative momentum and weak breadth; stay flat.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "MS", "target": -1.0, "reason": "agent: Market down, breadth weak, MS momentum negative; stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "MSFT", "target": -1.0, "reason": "agent: Market down, breadth weak, MSFT momentum negative; stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "NFLX", "target": -1.0, "reason": "agent: SPY down 2.93%, breadth 0.18; keep short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "NKE", "target": -1.0, "reason": "agent: Negative momentum, weak rank, broad market decline; stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "NOW", "target": -1.0, "reason": "agent: Market down, breadth weak, NOW momentum rank 57/65; maintain short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "NVDA", "target": -1.0, "reason": "agent: Severe downtrend, weak breadth, NVDA near weakest; maintain short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "ORCL", "target": -1.0, "reason": "agent: Market downtrend, poor breadth, ORCL weak relative momentum; hold short position.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "PEP", "target": -1.0, "reason": "agent: Negative momentum and weak breadth support maintaining short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "PFE", "target": -1.0, "reason": "agent: Negative 5d momentum, weak breadth, SPY down; initiate short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "PG", "target": 0.0, "reason": "agent: SPY down sharply, negative momentum, weak breadth; exit long.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "PM", "target": 0.0, "reason": "agent: Negative momentum, weak breadth, below-median rank; exit long.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "QCOM", "target": -1.0, "reason": "agent: Market down, breadth weak, QCOM ranks 59/65 momentum; maintain short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "SBUX", "target": 0.0, "reason": "agent: Market down sharply, weak breadth, SBUX momentum negative; stay flat.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "SPY", "target": -1.0, "reason": "agent: Downtrend persists with weak breadth; stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "T", "target": -1.0, "reason": "agent: Market downtrend, weak breadth, negative momentum; stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "TMO", "target": 0.0, "reason": "agent: Negative momentum and weak breadth; stay flat.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "TSLA", "target": -1.0, "reason": "agent: Rank 65/65 weakest, market down, trend down, stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "TXN", "target": -1.0, "reason": "agent: Broad market weakness, negative momentum, low rank; stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "UNH", "target": 0.0, "reason": "agent: Market breadth weak, UNH momentum negative; exit long.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "UNP", "target": -1.0, "reason": "agent: Market weak, breadth poor, momentum negative; stay short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "V", "target": 0.0, "reason": "agent: Broad market weakness and poor breadth warrant reducing exposure.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "VZ", "target": 1.0, "reason": "agent: Relative strength persists; hold long despite market sell-off.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "WFC", "target": -1.0, "reason": "agent: Market downtrend, weak breadth, negative momentum, rank 43/65; maintain short.", "status": "ok"}
+{"date": "2026-12-10", "symbol": "WMT", "target": -1.0, "reason": "agent: Market down, weak breadth, negative momentum; maintain short position.", "status": "ok"}
