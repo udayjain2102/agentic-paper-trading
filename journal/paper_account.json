@@ -1,6 +1,6 @@
 {
-  "cash_usd": 4413.528004238446,
-  "date": "2026-12-11",
+  "cash_usd": 3913.5280042384456,
+  "date": "2026-12-12",
   "positions": {
     "AAPL": {
       "cost_basis_usd": 250.0,
@@ -10,9 +10,17 @@
       "cost_basis_usd": 250.0,
       "shares": 1.225370036097708
     },
+    "AXP": {
+      "cost_basis_usd": 250.0,
+      "shares": 0.8318914186724081
+    },
     "BAC": {
       "cost_basis_usd": 250.0,
       "shares": 5.2642659752390895
+    },
+    "BLK": {
+      "cost_basis_usd": 250.0,
+      "shares": 0.22996541423474684
     }
   },
   "realized_pnl_today_usd": 0.0
