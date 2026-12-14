@@ -1,12 +1,36 @@
 # Safety drills
 
-Evidence that the kill switches actually fire in the real `paper_run` path, not
-only in unit tests. Re-run these before any change to `guardrails.py`,
-`executor.py`, `paper_account.py`, or `paper_run.py`, and before `LIVE=true` is
-ever considered.
+## December 2026 offline checks
 
-All drills run against the real `config.yaml` limits and the real cached bars in
-`data/`, writing state to a scratch directory so the tracked record is untouched.
+```bash
+PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_paper_run.py tests/test_paper_replay.py tests/test_paper_account.py
+```
+
+The 95-session synthetic replay compares the simulator with independently
+computed cash, holdings and realized losses. It checks 149 fills and eight
+loss halts. Repeating each session must leave the account unchanged and add
+zero fills. The fault tests interrupt writes, corrupt receipts, remove price
+marks, trip the loss limit through a sale and create `HALT` during a batch.
+
+An offline replay of paper-state revision
+`b12b3987bcff6cea9186b39b7a1fb612996ca907` also checked the UTC date migration.
+Two repeats of the December 11 session left the legacy account and journal
+unchanged. A synthetic next session accepted two mock fills and zero more
+on retry. These checks used a disposable copy. They did not contact a broker.
+
+A separate swing rehearsal used the same archived revision, 65 symbols and
+101 decisions from July 21 through December 10, with the last close on
+December 11. Planning saw prices only through each decision. The simulated
+account started with $2,500, a $50 purchase limit, $100 deployment limit
+and one order per session. It booked 93 mock fills at the next open with
+seven basis points of cost per side. Eight decisions produced no fills.
+An independent check matched cash plus holdings and the deployed capital
+denominators across all 101 decisions. Neither drift stop fired. This
+exercise checks execution accounting only.
+
+The separate frozen rule preview gained 0.73% after costs. Its 3.11% fall
+from peak on November 19 exceeds the 3% limit. The formal rule checkpoint
+is February 2, 2027. See [stop confirmation](paper-cron-setup.md).
 
 ## 2026-07-26
 
@@ -60,10 +84,8 @@ positions preserved across the roll
 Run 1 proposed 12 orders. Run 2, reading the state run 1 wrote, proposed 10 —
 the two positions bought in run 1 were held and not re-bought.
 
-## Not yet drilled
+## Remaining limits
 
-- The daily-loss switch firing from *organically accumulated* losses rather than
-  a seeded value. D3 proves the check works; it does not prove `apply_fill`
-  books realized losses correctly enough to reach the limit on its own.
-- Anything against a real broker. `paper_run` is MockBroker-only by assertion.
-- Recovery from a corrupted or partially-written `paper_account.json`.
+The simulator cannot prove broker fill behavior. A corrupt account that
+disagrees with its receipts must be investigated and restored from verified
+history. The simulator does not guess missing balances.

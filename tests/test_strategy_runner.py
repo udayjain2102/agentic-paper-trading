@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from rhagent.strategies.base import Strategy
 from rhagent.strategy_runner import orders_from_positions, target_orders
@@ -77,3 +78,22 @@ def test_positions_no_order_when_already_in_desired_state():
     pos = {"AAPL": pd.Series([1.0, 1.0])}
     orders = orders_from_positions(pos, held={"AAPL"}, notional_usd=250)
     assert orders == []
+
+
+@pytest.mark.parametrize("value", [0.75, -0.5, 1.5, 2, True, False, "0", np.nan, np.inf, pd.NA])
+def test_invalid_targets_cannot_become_entries_or_liquidations(value):
+    class Invalid(Strategy):
+        def positions(self, bars):
+            return pd.Series([value], index=bars.index)
+
+    bars = _bars([100])
+    strategy = Invalid()
+    with pytest.raises(ValueError, match="target"):
+        target_orders(strategy, {"AAPL": bars}, held={"AAPL"}, notional_usd=250)
+    with pytest.raises(ValueError, match="target"):
+        orders_from_positions({"AAPL": strategy.positions(bars)}, held=set(), notional_usd=250)
+
+
+def test_short_signals_do_not_create_short_orders_in_long_only_runner():
+    pos = {"AAPL": pd.Series([-1]), "MSFT": pd.Series([-1.0])}
+    assert orders_from_positions(pos, held={"AAPL"}, notional_usd=250) == []

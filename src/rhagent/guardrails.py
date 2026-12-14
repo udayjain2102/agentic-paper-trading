@@ -1,20 +1,14 @@
 """Pure, side-effect-free safety checks.
 
-This module is the safety core of the manual-invocation agent path
-(runner.py / agent.py / executor.py) — it is not on the scheduled paper-run
-path (scripts/paper_cron.sh), which never calls the LLM order-placement loop.
-It performs no I/O, talks to no network, and holds no state of its own —
-every input is passed in, every output is a decision. That makes it trivially
-testable and impossible to surprise.
-
-The agent never calls the broker's order API directly; every proposed order
-flows through ``validate_order`` first (see ``executor.py``). The model cannot
-talk its way past a hard cap because the cap is enforced here, in code.
+The scheduled simulator and the manual swing command share these checks.
+Every input is passed in, every output is a decision.
 """
 
 from __future__ import annotations
 
+import math
 import re
+import sys
 from dataclasses import dataclass, field
 from typing import FrozenSet, Mapping, Optional, Tuple
 
@@ -23,6 +17,16 @@ from typing import FrozenSet, Mapping, Optional, Tuple
 _EQUITY_SYMBOL = re.compile(r"^[A-Z]{1,5}$")
 
 _SIDES = {"buy", "sell"}
+
+
+def finite_amount(value: object) -> bool:
+    """Accept only numbers representable as finite floats, including JSON integers."""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and -sys.float_info.max <= value <= sys.float_info.max)
+
+
+def positive_amount(value: object) -> bool:
+    return finite_amount(value) and value > 0
 
 
 @dataclass(frozen=True)
@@ -36,16 +40,13 @@ class Limits:
 
 @dataclass(frozen=True)
 class Account:
-    """Live account snapshot, read fresh from the broker each run."""
+    """Account snapshot. Ownership includes holdings without a current price."""
 
     buying_power_usd: float
     total_position_value_usd: float
     positions: FrozenSet[str]
     realized_pnl_today_usd: float
-    # Optional symbol -> current position value, for callers (e.g. strategy
-    # mode) that need to liquidate the actual held amount rather than a fixed
-    # notional. Additive field with a safe default so existing construction
-    # sites are unaffected.
+    # Only priced holdings can be sold. A missing mark blocks new exposure.
     position_values: Mapping[str, float] = field(default_factory=dict)
 
 
@@ -69,10 +70,23 @@ def check_halted(
     limits: Limits,
     halt_file_present: bool,
 ) -> Tuple[bool, Optional[str]]:
-    """Top-of-run gate. If this returns halted, the run does nothing."""
+    """Gate used before planning and throughout an order batch."""
     if halt_file_present:
         return True, "HALT file present — trading halted by operator."
-    if account.realized_pnl_today_usd <= -limits.daily_loss_limit_usd:
+    if (not positive_amount(limits.per_trade_max_usd)
+            or not positive_amount(limits.daily_loss_limit_usd)
+            or not finite_amount(limits.total_deployed_max_usd)
+            or limits.total_deployed_max_usd < 0
+            or any(type(n) is not int or n < 0 for n in
+                   (limits.max_orders_per_run, limits.max_new_positions_per_run))):
+        return True, "Invalid trading limits."
+    if not finite_amount(account.realized_pnl_today_usd):
+        return True, "Cannot check daily loss with invalid realized P&L."
+    # Products of fractional shares and prices can leave an exact loss one
+    # floating-point step above the limit. Err on the side of stopping.
+    if (account.realized_pnl_today_usd <= -limits.daily_loss_limit_usd
+            or math.isclose(account.realized_pnl_today_usd, -limits.daily_loss_limit_usd,
+                            rel_tol=1e-12)):
         return (
             True,
             f"Daily loss limit hit: realized P&L "
@@ -95,29 +109,37 @@ def validate_order(
     updates counters only after an order is actually accepted and acted on.
     """
     # 1. Input sanity.
-    if order.side not in _SIDES:
+    if not isinstance(order.side, str) or order.side not in _SIDES:
         return False, f"Invalid side {order.side!r}; expected 'buy' or 'sell'."
-    if not _EQUITY_SYMBOL.match(order.symbol or ""):
+    if not isinstance(order.symbol, str) or not _EQUITY_SYMBOL.fullmatch(order.symbol):
         return False, (
             f"Invalid symbol {order.symbol!r}; only US equity tickers "
             "(1-5 uppercase letters) are allowed."
         )
-    if not order.notional_usd > 0:
-        return False, f"Notional must be positive; got {order.notional_usd}."
+    if not positive_amount(order.notional_usd):
+        return False, "Notional must be finite and positive."
+    halted, reason = check_halted(account, limits, halt_file_present=False)
+    if halted:
+        return False, reason
 
     # 2. Per-trade dollar cap. One exception: a sell no larger than the held
     # position's own value. An exit liquidates the whole position, so capping
     # it made any holding that appreciated past the cap unsellable forever
     # (paper account, Oct-Nov 2026: 3 fills in six weeks).
+    held_value = account.position_values.get(order.symbol)
     closes_held = (
         order.side == "sell"
-        and order.notional_usd <= account.position_values.get(order.symbol, 0.0)
+        and order.symbol in account.positions
+        and positive_amount(held_value)
+        and order.notional_usd <= held_value
     )
     if order.notional_usd > limits.per_trade_max_usd and not closes_held:
         return False, (
             f"Order ${order.notional_usd:.2f} exceeds per-trade cap "
             f"${limits.per_trade_max_usd:.2f}."
         )
+    if order.side == "sell" and not closes_held:
+        return False, "Sale exceeds the verified held value or lacks a current price."
 
     # 3. Per-run order rate limit.
     if run_state.orders_placed >= limits.max_orders_per_run:
@@ -128,6 +150,17 @@ def validate_order(
 
     # Buy-only exposure checks. Sells reduce risk, so they skip these.
     if order.side == "buy":
+        if not finite_amount(account.buying_power_usd) or account.buying_power_usd < 0:
+            return False, "Invalid buying power."
+        if (not finite_amount(account.total_position_value_usd)
+                or account.total_position_value_usd < 0
+                or set(account.position_values) != set(account.positions)
+                or any(not positive_amount(value) for value in account.position_values.values())):
+            return False, "Cannot verify deployed capital. A holding or total lacks a valid mark."
+        marked = sum(account.position_values.values())
+        if (marked > account.total_position_value_usd
+                and not math.isclose(marked, account.total_position_value_usd, rel_tol=1e-12)):
+            return False, "Reported deployed capital is below the verified position values."
         if order.notional_usd > account.buying_power_usd:
             return False, (
                 f"Insufficient buying power: order ${order.notional_usd:.2f} > "

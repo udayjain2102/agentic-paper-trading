@@ -92,6 +92,7 @@ def test_public_build_contains_no_private_markers(tmp_path, monkeypatch):
         assert marker not in html, marker
     assert "PUBLIC · PAPER ONLY" in html
     assert "Tickets" not in html           # no private tab in the nav
+    assert 'data-tab="trades"' not in html
     assert "Agent memory" not in html
 
 
@@ -110,6 +111,37 @@ def test_private_build_adds_tickets_memory_and_markers(tmp_path):
                    "MARKER_ORDER_TUV"):
         assert marker in html, marker
     assert "Decision tickets" in html and "Order tickets" in html
+    assert "Trade details" in html and 'placeholder="Find symbol"' in html
+
+
+def test_private_build_has_a_separate_owner_only_default(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _privacy_fixture(tmp_path)
+    mod = _mod()
+    assert mod.main([]) == 0
+    public = tmp_path / "site" / "index.html"
+    previous = public.read_bytes()
+    assert mod.main(["--private"]) == 0
+    assert public.read_bytes() == previous
+    private = tmp_path / "state" / "private.html"
+    assert "MARKER_MEMORY_XYZ" in private.read_text()
+    assert private.stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.parametrize("target", ["site/internal.html", "SITE/private.html", "alias/tickets.html",
+                                    "journal/paper_account.json", "linked.html"])
+def test_private_build_cannot_replace_published_pages_or_paper_inputs(tmp_path, monkeypatch, target):
+    monkeypatch.chdir(tmp_path)
+    journal = _privacy_fixture(tmp_path)
+    account = journal / "paper_account.json"
+    before = account.read_bytes()
+    (tmp_path / "site").mkdir()
+    (tmp_path / "alias").symlink_to(tmp_path / "site", target_is_directory=True)
+    (tmp_path / "linked.html").symlink_to(account)
+    with pytest.raises(SystemExit) as exc:
+        _mod().main(["--private", "--out", target])
+    assert exc.value.code == 2 and account.read_bytes() == before
+    assert not list((tmp_path / "site").iterdir())
 
 
 # ---------------------------------------------------------------------------
@@ -239,11 +271,11 @@ def test_criteria_verdicts_on_synthetic(tmp_path):
     _write_pos(d, "AAA", [("2026-01-05", 0.0, "ok"), ("2026-01-06", 0.0, "ok")])
     spec = next(r for r in mod.RECORDS if r["id"] == "agent")
     st = mod._record_stats(d)
-    shared = {("agent", "mean_reversion_real"): {"days": 0, "a": None, "b": None}}
-    crit = {c["key"]: c for c in mod._criteria(spec, st, None, shared, 0, 0)}
+    result = mod.judge({"agent": st["net"]}, {})["agent"]
+    crit = {c["key"]: c for c in mod._criteria(spec, result, {})}
     assert crit["days"]["ok"] is False                    # 2 < 90
     assert crit["excluded"]["ok"] is None                 # no pos-based rate -> n/a
-    assert "sharedRule" not in crit                        # no shared days -> no chip
+    assert crit["rule_shared"]["ok"] is None              # missing comparator
 
 
 @pytest.mark.parametrize("key,expected", [
@@ -312,17 +344,17 @@ def test_overview_answer_uses_last_scored_date_and_cached_spy(tmp_path, second_n
         assert "fell 3.11% from its peak on November 19, beyond the 3% limit" in html
         assert "Real money stays off the table." in html
         assert 'class="chip locked">CAN NO LONGER PASS' in html
-        assert "can&#x27;t pass" in html
+        assert "drawdown limit breached" in html
     else:
         assert not record["locked"]
         assert "No verdict yet." in html
-        assert "The rule is judged on November 25 and so far it gained 2.00% after costs." in html
+        assert "first scheduled run on or after November 25 and so far it gained 2.00% after costs." in html
         rule_card = html.split('<div class="rec">')[1]
         assert "AWAITING JUDGMENT" in rule_card and "CAN NO LONGER PASS" not in rule_card
         assert "on track" in html and "behind" in html
 
 
-def test_market_summary_appears_in_answer_only_when_locked(tmp_path):
+def test_market_summary_appears_in_answer_only_when_at_risk(tmp_path):
     mod = _mod()
     journal = tmp_path / "journal"
     ctx = journal / "forward" / "agent_ctx"
@@ -339,21 +371,22 @@ def test_market_summary_appears_in_answer_only_when_locked(tmp_path):
     # Two scored days, the recoverable failure and eight weekdays cannot reach 12.
     d = build()
     record = next(r for r in d["records"] if r["id"] == "agent_ctx")
-    assert {c["key"] for c in record["criteria"] if c["locked"]} == {"days"}
-    assert "The AI agent with market summary can no longer pass." in d["answer"]
-    # A legacy row never heals, so by December 1 its 1 / 10 exclusion locks.
+    assert {c["key"] for c in record["criteria"] if c["atRisk"]} == {"days"}
+    assert not record["locked"]
+    assert "The AI agent with market summary is at risk by the scheduled date." in d["answer"]
+    # A legacy row never heals, so its projected exclusion rate is at least 10%.
     _write_pos(ctx, "AAA", [("2026-11-18", 0.0, "ok"), ("2026-11-19", 0.0, "ok"),
                            ("2026-11-20", 0.0, "legacy")])
     spec.update(judge=date(2026, 12, 1), required_days=9)
     d = build()
     record = next(r for r in d["records"] if r["id"] == "agent_ctx")
-    assert {c["key"] for c in record["criteria"] if c["locked"]} == {"excluded"}
+    assert {c["key"] for c in record["criteria"] if c["atRisk"]} == {"excluded"}
     spec["judge"] = date(2026, 12, 2)
     assert "market summary" not in build()["answer"]
 
 
 @pytest.mark.parametrize("has_returns", [True, False])
-def test_agent_lock_appears_in_overview_answer(tmp_path, has_returns):
+def test_agent_projections_never_lock_the_outcome(tmp_path, has_returns):
     mod = _mod()
     journal = tmp_path / "journal"
     agent_dir = journal / "forward" / "agent"
@@ -368,8 +401,12 @@ def test_agent_lock_appears_in_overview_answer(tmp_path, has_returns):
                    tmp_path / "ledger.jsonl", date(2026, 11, 30))
 
     agent = next(r for r in d["records"] if r["id"] == "agent")
-    assert agent["locked"]
-    assert "The AI agent can no longer pass." in d["answer"]
+    assert not agent["locked"]
+    assert "The AI agent can no longer pass." not in d["answer"]
+    if has_returns:
+        assert "The AI agent is at risk by the scheduled date." in d["answer"]
+    else:
+        assert "no scored days" in mod.render(d, None)
 
 
 # ---------------------------------------------------------------------------
@@ -601,8 +638,7 @@ def test_ledger_skips_null_rows(tmp_path):
 
 
 def test_blank_net_rows_not_counted(tmp_path):
-    """Regression: dated rows with an empty/nonfinite net are dropped before
-    any statistic -- they must not inflate the scored-day count."""
+    """Reject the whole series instead of fabricating a shorter, valid record."""
     mod = _mod()
     d = tmp_path / "rec"
     d.mkdir()
@@ -610,9 +646,9 @@ def test_blank_net_rows_not_counted(tmp_path):
         "date,net\n2026-01-05,0.1\n2026-01-06,\n2026-01-07,-0.05\n"
         "2026-01-08,abc\n2026-01-09,nan\n")
     st = mod._record_stats(d)
-    assert st["days"] == 2
-    assert st["totalReturn"] == pytest.approx(1.1 * 0.95 - 1)
-    assert st["maxDrawdown"] is not None
+    assert st["days"] == 0
+    assert st["totalReturn"] is None
+    assert st["maxDrawdown"] is None
 
 
 def test_criteria_float_tolerance(tmp_path):
@@ -624,19 +660,22 @@ def test_criteria_float_tolerance(tmp_path):
     d = tmp_path / "rec"
     _write_returns(d, [("2026-01-05", 0.0), ("2026-01-06", -0.03)])
     st = mod._record_stats(d)
-    crit = {c["key"]: c for c in mod._criteria(spec, st, None, {}, 0, 0)}
-    assert crit["cum"]["ok"] is False          # 0 * 0.97 - 1 = -3% < 0
-    assert crit["maxdd"]["ok"] is True         # exactly -3% passes >= -3%
+    result = mod.judge({spec["id"]: st["net"]}, {})[spec["id"]]
+    crit = {c["key"]: c for c in mod._criteria(spec, result, {})}
+    assert crit["cum"]["ok"] is False
+    assert crit["maxdd"]["ok"] is True
 
     agent_spec = next(r for r in mod.RECORDS if r["id"] == "agent_ctx")
-    st2 = dict(st)
-    shared = {
-        ("agent_ctx", "mean_reversion_real"): {"days": 2, "a": 0.21, "b": 0.21},
-        ("agent_ctx", "agent"): {"days": 2, "a": 0.21, "b": 0.21},
-    }
-    crit2 = {c["key"]: c for c in mod._criteria(agent_spec, st2, None, shared, 0, 0)}
-    assert crit2["sharedRule"]["ok"] is True    # a >= b inclusive
-    assert crit2["sharedAgent"]["ok"] is False  # a > b strict: tie fails
+    series = {name: st["net"].copy() for name in mod.JUDGE_DATES}
+    for difference, beats_agent, meets_rule in [(0, False, True), (1e-11, True, True),
+                                                (-1e-11, False, False)]:
+        series["agent_ctx"].iloc[0] = difference
+        result = mod.judge(series, {})["agent_ctx"]
+        checks = {c["key"]: c for c in mod._criteria(agent_spec, result, {})}
+        assert checks["rule_shared"]["ok"] is meets_rule
+        assert checks["agent_shared"]["ok"] is beats_agent
+        if difference:
+            assert checks["agent_shared"]["value"].count("-3.00%") < 2
 
 
 def test_bars_yaml_nonstring_spec_does_not_crash(tmp_path):
@@ -768,3 +807,229 @@ def test_missing_run_json_defaults_to_next_open(tmp_path):
     assert t["side"] == "BUY" and t["basis"] == "next open"
     assert t["costBps"] == pytest.approx(7.0)
     assert t["fill"] == pytest.approx(12.0) and t["fillDate"] == "2026-01-07"
+
+
+def test_public_checkpoint_build_never_opens_private_aliases(tmp_path, monkeypatch):
+    """Neither CLI path overrides nor a symlink in the cache can open a private log."""
+    import builtins
+
+    from rhagent import checkpoints
+    mod = _mod()
+    journal = _privacy_fixture(tmp_path)
+    data = tmp_path / "data"
+    data.mkdir()
+    decision_log = journal / "forward" / "agent" / "decisions.jsonl"
+    (data / "SPY.csv").symlink_to(decision_log)
+    (data / "AAA.csv").symlink_to(journal / "paper_account.json")
+    rule = journal / "forward" / "mean_reversion_real"
+    _write_returns(rule, [("2026-01-05", 0.01), ("2026-01-06", -0.005)])
+    private = {decision_log.resolve(), journal / "paper_account.json", journal / "paper_orders.jsonl",
+               journal / "agent_memory.md"}
+    reads = []
+    def guard(opener):
+        def watch(path, *args, **kwargs):
+            if isinstance(path, (str, Path)) and Path(path).resolve() in private:
+                reads.append(path)
+                raise AssertionError(path)
+            return opener(path, *args, **kwargs)
+        return watch
+    monkeypatch.setattr(Path, "open", guard(Path.open))
+    monkeypatch.setattr(builtins, "open", guard(builtins.open))
+    monkeypatch.setattr(checkpoints, "read_checkpoints", lambda repo: {})
+    out = tmp_path / "public.html"
+    assert mod.main(["--checkpoint-repo", str(tmp_path),
+                     "--journal-dir", str(journal), "--data-dir", str(data),
+                     "--bars-yaml", str(journal / "agent_memory.md"),
+                     "--experiments", str(journal / "paper_orders.jsonl"),
+                     "--out", str(out)]) == 0
+    assert not reads
+    assert "MARKER_" not in out.read_text()
+
+
+def _account_fixture(tmp_path: Path):
+    journal = tmp_path / "journal"
+    journal.mkdir(exist_ok=True)
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    return journal, data
+
+
+def _write_account(journal: Path, cash: float, positions: dict):
+    (journal / "paper_account.json").write_text(json.dumps({
+        "date": "2026-01-08", "cash_usd": cash,
+        "realized_pnl_today_usd": 0.0, "positions": positions}))
+
+
+def _write_bars(data: Path, sym: str, rows):
+    """rows: (date, close) pairs; a None close is a missing print."""
+    data.mkdir(exist_ok=True)
+    pd.DataFrame(
+        [{"date": d, "open": c, "high": c, "low": c, "close": c, "volume": 1}
+         for d, c in rows]).to_csv(data / f"{sym}.csv", index=False)
+
+
+def test_account_summary_lifetime_figures(tmp_path):
+    mod = _mod()
+    journal, data = _account_fixture(tmp_path)
+    _write_account(journal, 4200.0,
+                   {"AAA": {"shares": 10.0, "cost_basis_usd": 1000.0}})
+    _write_bars(data, "AAA", [("2026-01-07", 110.0), ("2026-01-08", 120.0),
+                              ("2026-01-09", None)])
+    acct = mod._account_summary(journal, data)
+    assert acct["available"] is True
+    # realized = cash + open cost basis - the $5,000 default start, no deposits
+    assert acct["realizedUsd"] == pytest.approx(4200 + 1000 - 5000)
+    assert acct["unrealizedUsd"] == pytest.approx(10 * 120 - 1000)
+    assert acct["netUsd"] == pytest.approx(400.0)
+    assert acct["equityUsd"] == pytest.approx(4200 + 1200)
+    assert acct["missingMarks"] == []
+    # the latest VALID cached close marks the position (01-09's is empty)
+    h = acct["holdings"][0]
+    assert h["mark"] == pytest.approx(120.0) and h["markDate"] == "2026-01-08"
+
+
+def test_account_summary_missing_mark_and_render(tmp_path):
+    mod = _mod()
+    journal, data = _account_fixture(tmp_path)
+    _write_account(journal, 4500.0, {
+        "AAA": {"shares": 5.0, "cost_basis_usd": 500.0},
+        "BBB": {"shares": 2.0, "cost_basis_usd": 300.0}})
+    _write_bars(data, "AAA", [("2026-01-08", 110.0)])
+    # BBB has no cached bars at all -> its mark is missing.
+    acct = mod._account_summary(journal, data)
+    assert acct["realizedUsd"] == pytest.approx(4500 + 800 - 5000)
+    assert acct["missingMarks"] == ["BBB"]
+    assert acct["unrealizedUsd"] is None
+    assert acct["netUsd"] is None and acct["equityUsd"] is None
+
+    d = {"today": "2026-01-09", "checkpoints": [], "records": [], "answer": "", "benchmark": "",
+         "lastScored": None, "dataThrough": None, "sessionsBehind": None,
+         "stale": False, "shared": [], "pipeline": [],
+         "ledger": {"runs": 0, "ciPositive": 0}, "activity": [],
+         "actionsUrl": "", "problems": []}
+    priv = {"tickets": [], "orders": [],
+            "memory": {"date": None, "bullets": [], "legacy": False,
+                       "archiveEntries": 0},
+            "account": acct, "trades": []}
+    html = mod.render(d, priv)
+    assert "Paper account" in html
+    assert "No valid cached close for BBB" in html
+    # tab isolation: the account block lives on Trade details; Tickets keeps
+    # only decision/order tickets and memory.
+    tickets_html = html[html.index('id="page-tickets"'):
+                        html.index('id="page-trades"')]
+    trades_html = html[html.index('id="page-trades"'):]
+    assert "Paper account" not in tickets_html
+    assert "Decision tickets" in tickets_html
+    assert "Order tickets" in tickets_html
+    assert "Agent memory" in tickets_html
+    assert "Paper account" in trades_html
+    assert "Simulated trade history" in trades_html
+
+
+def test_account_summary_missing_or_corrupt_file(tmp_path):
+    mod = _mod()
+    journal, data = _account_fixture(tmp_path)
+    # no file -> unavailable, never a synthetic account
+    assert mod._account_summary(journal, data) == {"available": False}
+    # corrupt file -> the private build degrades, it does not raise
+    (journal / "paper_account.json").write_text("{not json")
+    problems = []
+    priv = mod._build_private(journal, data, problems)
+    assert priv["account"] == {"available": False}
+    assert any("account" in p for p in problems)
+
+
+def test_public_build_never_reads_or_renders_account(tmp_path, monkeypatch):
+    mod = _mod()
+    journal, data = _account_fixture(tmp_path)
+    _write_account(journal, 4321.0,
+                   {"AAA": {"shares": 10.0, "cost_basis_usd": 1000.0}})
+    _write_bars(data, "AAA", [("2026-01-08", 120.0)])
+    blocked = {"on": True}
+    path_open = Path.open
+
+    def guarded(path, *args, **kwargs):
+        if blocked["on"] and path.name == "paper_account.json":
+            raise AssertionError("public build read the paper account")
+        return path_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded)
+    args = ["--journal-dir", str(journal), "--data-dir", str(data),
+            "--bars-yaml", str(tmp_path / "none.yaml"),
+            "--experiments", str(tmp_path / "none.jsonl")]
+    pub = tmp_path / "pub.html"
+    assert mod.main(args + ["--out", str(pub)]) == 0
+    html = pub.read_text()
+    assert "Paper account" not in html and "$4,321.00" not in html
+
+    blocked["on"] = False                       # private may read it
+    priv_out = tmp_path / "priv.html"
+    assert mod.main(args + ["--private", "--out", str(priv_out)]) == 0
+    priv_html = priv_out.read_text()
+    assert "Paper account" in priv_html
+    assert "$4,321.00" in priv_html              # cash cell, USD-labelled
+    assert "since inception" in priv_html
+    # tab isolation: the account summary sits on Trade details, not Tickets.
+    tickets_html = priv_html[priv_html.index('id="page-tickets"'):
+                              priv_html.index('id="page-trades"')]
+    trades_html = priv_html[priv_html.index('id="page-trades"'):]
+    assert "Paper account" not in tickets_html
+    assert "Paper account" in trades_html
+    assert "Decision tickets" in tickets_html
+
+
+def test_trade_history_pairs_entry_with_exit(tmp_path):
+    """Regression: Trade details pairs each entry with its exit fill -- one
+    row per entry, not per event -- and the public build has no such tab."""
+    mod = _mod()
+    journal, data = _bars_fixture(tmp_path)
+    fwd = journal / "forward" / "agent"
+    _write_returns(fwd, [(f"2026-01-0{n}", 0.0) for n in (5, 6, 7, 8)])
+    _write_pos(fwd, "AAA", [
+        ("2026-01-05", 0.0, "ok"), ("2026-01-06", 1.0, "ok"),
+        ("2026-01-07", 0.0, "ok"),
+    ])
+    priv = mod._build_private(journal, data, [])
+    trades = priv["trades"]
+    assert len(trades) == 1                    # one row per entry
+    t = trades[0]
+    assert t["side"] == "BUY" and t["closed"] is True
+    assert t["exitFill"] == pytest.approx(13.0)
+    assert t["exitFillDate"] == "2026-01-08"
+    # Tickets still lists every leg, capped as before.
+    assert [x["side"] for x in priv["tickets"]] == ["SELL", "BUY"]
+
+    d = {"today": "2026-01-09", "checkpoints": [], "records": [], "answer": "", "benchmark": "",
+         "lastScored": None, "dataThrough": None, "sessionsBehind": None,
+         "stale": False, "shared": [], "pipeline": [],
+         "ledger": {"runs": 0, "ciPositive": 0}, "activity": [],
+         "actionsUrl": "", "problems": []}
+    assert 'data-tab="trades"' not in mod.render(d, None)
+    priv_html = mod.render(d, priv)
+    assert 'id="page-trades"' in priv_html and "Closed" in priv_html
+
+
+def test_trade_does_not_substitute_a_later_open_for_a_missing_entry(tmp_path):
+    mod = _mod()
+    journal, data = _bars_fixture(tmp_path)
+    fwd = journal / "forward" / "agent"
+    _write_pos(fwd, "AAA", [("2026-01-06", 1, "ok"), ("2026-01-07", 0, "ok")])
+    _write_bars(data, "AAA", [("2026-01-06", 10), ("2026-01-08", 12)])
+    trade, = mod._build_private(journal, data, [])["trades"]
+    assert trade["fill"] is None and trade["net"] is None
+    assert mod._trade_status(trade)[0] == "Missing entry"
+    _write_pos(fwd, "AAA", [("2026-01-06", 1, "ok"), ("2026-01-06", 0, "ok")])
+    problems = []
+    assert not mod._build_private(journal, data, problems)["trades"]
+    assert problems
+
+
+def test_rule_history_uses_the_same_starting_capital_drawdown_as_the_verdict(tmp_path):
+    mod = _mod()
+    journal = tmp_path / "journal"
+    _write_returns(journal / "forward" / mod.RULE, [("2026-01-05", -.04), ("2026-01-06", .05)])
+    d = mod._build(journal, tmp_path / "data", tmp_path / "bars", tmp_path / "ledger", date(2026,1,7))
+    assert d["history"][0][2] == pytest.approx(-.04)
+    assert d["history"][-1][1] == pytest.approx(.008)
+    assert 'data-points=' in mod.render(d, None)

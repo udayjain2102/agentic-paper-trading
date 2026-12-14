@@ -1,46 +1,109 @@
-# Durable daily paper-run (GitHub Actions)
+# Daily paper collection and checkpoint recovery
 
-Runs `refresh --fetch` + `forward` tick every weekday on GitHub's runners, so the
-forward record grows without your laptop being on. The cumulative cache (`data/`)
-and record (`journal/`) are gitignored, so they live on a dedicated `paper-state`
-branch that the workflow reads and writes each run.
+The [daily workflow](../.github/workflows/daily-paper-run.yml) is configured
+for 11:17 UTC on weekdays (`17 11 * * 1-5`). It shares a queue with the
+[manual checkpoint workflow](../.github/workflows/paper-checkpoints.yml).
+Only the daily workflow runs the collector. A manual dispatch of the daily
+workflow **does** write paper state, but cannot select a verdict.
 
-Workflow: `.github/workflows/daily-paper-run.yml` → `scripts/paper_cron.sh`.
+## Operating requirements
 
-Data comes from Yahoo's chart API — keyless, so **no secrets are required**. The
-Robinhood MCP is used instead only if `ROBINHOOD_MCP_URL`/`ROBINHOOD_MCP_TOKEN`
-are ever set (its OAuth only completes inside an interactive MCP client session, so
-in practice CI always uses Yahoo).
+Use a full source checkout and an existing, reviewed `origin/paper-state`
+history. Restrict writers, protect both branches from history rewrites and
+maintain a separate backup. Report hashes catch accidental changes. The
+repository and its authorized writers remain trusted. This repository is public. The `paper-state` branch contains simulated
+account history, model decisions and memory. Only use simulated inputs and
+keep personal information, brokerage records and credentials out of these
+files. The collector explicitly selects files for publication. Local ignore
+rules cannot protect files already committed or selected for publication.
+Never seed or repair it by copying an entire working directory. If the state
+branch is missing, stop and restore the verified history from backup.
 
-## One-time setup
+The jobs run from `main` with repository contents write access and Actions
+read access. They install Python 3.12.13 with `requirements.txt` and
+`constraints-paper.txt`, run the offline tests and use the GitHub CLI for
+scheduled-run history. The refresh supports Yahoo prices or configured
+Robinhood MCP reads. `NVIDIA_API_KEY` enables both agent ticks. A missing
+model key skips those ticks and blocks their due assessments. Only the
+deployment step needs `VERCEL_TOKEN`. Without it deployment is skipped.
 
-### 1. Seed `paper-state` with your current cache + record
+## What a run saves
 
-CI must start from the cache you already have — mean-reversion needs the full
-lookback history, and this preserves the existing forward anchor. Do **not** let
-it cold-start. From your live checkout (which has `data/` and `journal/`), on a
-clean working tree:
+1. `scripts/paper_cron.sh` starts the Python collector. It restores only
+   permitted cache and journal files to a temporary directory, leaving
+   the local checkout alone. It checks settled prices for the entire
+   configured universe. An incomplete refresh skips all ticks.
+2. After refresh, each record can succeed or fail independently. A model
+   outage can leave valid failed decisions for later retries. A complete
+   staged update interrupted during replacement is finished before saving.
+   If recovery fails the prior Git version of that record stays intact.
+   The paper account runs with a mock broker and its own receipts.
+   Old accounts used the UTC job date. On a repeated settlement the account
+   requires a matching completed legacy run and skips duplicate execution.
+3. Even without price changes, a scheduled attempt persists a state commit
+   identifying the run, attempt, code, refresh coverage and per-record status.
+   A stale push fails without forcing or rebasing. The local `--push` option
+   is reserved for a deliberate paper-state writer and never certifies a run.
+4. A separate commit records the due judgment under `checkpoints/YYYY-MM-DD/`.
+   The public renderer reads only approved inputs and verified reports.
+   The deploy step requires a single `index.html` with the public badge.
+   It rejects symlinks, extra files and pages with a private badge.
+
+## Read without collecting or deploying
+
+From the source checkout, with the environment from the [README](../README.md)
+installed, use the following commands.
 
 ```bash
-git fetch origin
-git worktree add -f --detach /tmp/seed origin/main
-cp -r data journal /tmp/seed/
-( cd /tmp/seed
-  git switch -c paper-state
-  git add -Af data journal
-  git -c user.name=paper-bot -c user.email=paper-bot@users.noreply.github.com \
-      commit -m "seed paper-state: cache + forward record"
-  git push -u origin paper-state )
-git worktree remove -f /tmp/seed
+git fetch origin main paper-state
+PYTHONPATH=src .venv/bin/python scripts/verdict.py --checkpoint-repo .
+.venv/bin/python scripts/checkpoint.py --render site/index.html
 ```
 
-### 2. Enable and smoke-test
+A nonzero verdict command exit flags a pending, blocked or due unavailable
+checkpoint. Read the criteria to see the performance outcome. Local files
+under `--state` and simulated dates under `--today` are previews.
 
-- **Actions** tab → enable workflows if prompted.
-- Open **daily-paper-run** → **Run workflow** (the `workflow_dispatch` button) to
-  trigger a run now instead of waiting for the schedule. Watch the log: it should
-  restore state, fetch, report `appended N day(s)`, and push `paper-state` only if
-  something changed.
+## Recovery
+
+- Select the first scheduled run created in UTC on or after each judgment
+  date, attempt 1. Manual runs, reruns, subsequent daily ticks and backfills
+  never replace it. No eligible attempt means pending. A completed attempt
+  without a state commit blocks the judgment, even if setup or tests failed
+  before collection. One unusable record blocks only results that need it.
+- If state was saved but publication failed, select **paper-checkpoints**
+  on main and choose **retry-publication**. It reuses the original evidence
+  and requires matching evaluator code and scoring dependencies. If these
+  changed, recover the original evaluator and environment under review.
+  Never substitute a more recent data revision or regenerate frozen returns.
+- For a display or deployment failure, choose **render**. This reads the
+  current fetched history and deploys the public page if configured. It
+  never runs a model or rewrites the decision. A conflicting report, edited
+  history, ambiguous run or missing dependency requires investigation.
+- On a local interrupted forward tick, preserve the record and its
+  `.pending` directory together. Rerunning the same tick finishes that batch
+  before deciding new dates. Stop if the decision log and positions disagree.
+  Restore the consistent set from verified history. Do not delete the log.
+
+## After February
+
+First preserve the February 2, 2027 report. A failed rule means “no evidence
+of edge” and calls for stopping daily collection. A passing rule with a failed
+control calls for retiring that control. A report cannot change schedules.
+The owner approves and applies the collection change on main.
+
+If collection ends, **before the March checkpoint**, run **paper-checkpoints**
+with **confirm-collection-ended**, the first stopped date (`YYYY-MM-DD`),
+and the full main commit SHA of the approved change to the daily workflow or
+collector. The date must fall on or after the February run and before March 2.
+The command checks the February outcome and change history and rejects
+contradictory successful ticks. The owner still verifies what the change
+actually stopped. This records March as **unavailable**. A missing day alone
+cannot prove a stop. An existing March result cannot be overwritten.
+
+If all required records continue, the first scheduled run on or after
+March 2, 2027 compares context to both controls on their shared days.
+February remains unchanged.
 
 ## Alerts
 
@@ -94,22 +157,9 @@ paper-run-alert → Run workflow** and pick `notion_test = success` or
 separate `daily-paper-run-test` CI event key so they can never touch a real
 alert row, and nothing else changes (the issue logic is untouched).
 
-## Notes
+## Reading daily output
 
-- **Schedule is UTC.** `17 11 * * 1-5` = 11:17 UTC weekdays. Edit the cron in the
-  workflow to move it; GitHub has no per-timezone cron and may start a few minutes
-  late under load.
-- **`appended 0 days` is normal** until the whole 65-name basket has settled the
-  next trading day (the realized-day guard). Not an error.
-- **Dead names.** A symbol Yahoo stops serving is skipped with a warning; the
-  full-coverage guard in `forward.py` then freezes the record until the name is
-  dropped from the universe.
-- **Known drift line.** Every run prints `recorded 2026-07-09 = -0.000162203 but
-  recomputes to -0.000164699` for `mean_reversion`. That day was averaged over 66
-  names including XOM, dropped on 2026-07-14 (its leg was flat); the recompute
-  uses today's 65 and the ratio is exactly 66/65. The record is left as written
-  (decided 2026-09-17). Any *other* date or record drifting is real.
-- **Reading the record.** The latest cache + record always sit on the
-  `paper-state` branch; `git fetch && git show origin/paper-state:journal/...` or
-  regenerate the dashboard from a checkout of it.
-- **Paper only.** No broker token is set (`LIVE` unset), so nothing trades.
+A run may append zero days while the following bar is still missing. Review
+new drift warnings against the preserved inputs. One documented exception
+is the original `mean_reversion` record on 2026-07-09, calculated over 66
+names including XOM before the universe changed to 65. Keep it as recorded.

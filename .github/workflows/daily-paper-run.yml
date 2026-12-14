@@ -1,69 +1,71 @@
 name: daily-paper-run
 
-# Laptop-independent daily forward paper-run. Refreshes the cache (Yahoo by
-# default — keyless; the Robinhood MCP if the secrets are ever set) and ticks
-# the forward record, persisting both to the `paper-state` branch. See
-# docs/paper-cron-setup.md for one-time setup.
-
 on:
   schedule:
-    # 11:17 UTC, Mon-Fri. GitHub cron is UTC-only (no local tz) and may lag a
-    # few minutes under load. This lands after the prior US session has settled
-    # and before the next open; adjust the hour to taste.
+    # Same UTC schedule. Use the original run creation time to select evidence.
     - cron: "17 11 * * 1-5"
-  workflow_dispatch: {}   # manual "Run workflow" button for testing
+  workflow_dispatch: {}
 
 permissions:
-  contents: write         # push updated state to paper-state via GITHUB_TOKEN
-  issues: write           # open/annotate a failure issue so a broken run is not silent
+  contents: write
+  actions: read
 
 concurrency:
-  group: paper-run        # never let two runs clobber each other's state push
-  cancel-in-progress: false
+  group: paper-run
+  queue: max
 
 jobs:
   run:
-    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # full history so the script can fetch paper-state
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.12.13"
           cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            constraints-paper.txt
 
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt -c constraints-paper.txt
 
-      - name: run tests (fail fast, don't ship a regression)
+      - name: Verify paper code
+        id: tests
         env:
           PYTHONPATH: src
+          PYTHON_DOTENV_DISABLED: "1"
         run: python -m pytest -q
 
-      - name: refresh + tick + persist
+      - name: Refresh, tick and persist paper state
         env:
           ROBINHOOD_MCP_URL: ${{ secrets.ROBINHOOD_MCP_URL }}
           ROBINHOOD_MCP_TOKEN: ${{ secrets.ROBINHOOD_MCP_TOKEN }}
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}  # enables the agent tick; skipped if unset
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: bash scripts/paper_cron.sh
 
-      # Redeploy the dashboard to Vercel after every run, so
-      # https://trading-dashboard-five-pied.vercel.app always shows the latest
-      # state — "live" at the cadence the data actually changes (once per
-      # weekday run). Skipped (non-fatal) when VERCEL_TOKEN is unset.
-      - name: deploy dashboard to Vercel
+      # A failed paper order or control tick must not suppress a valid rule.
+      - name: Capture any due checkpoints from committed evidence
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/checkpoint.py --publish
+
+      - name: Render the public page, including blocked results
+        id: render
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
+        run: |
+          git fetch origin refs/heads/paper-state:refs/remotes/origin/paper-state
+          mkdir "$RUNNER_TEMP/paper-site"
+          python scripts/checkpoint.py --render "$RUNNER_TEMP/paper-site/index.html"
+
+      - name: Deploy the public dashboard
+        if: ${{ !cancelled() && steps.render.outcome == 'success' }}
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          # Project link — ids are not secret; they pin the deploy target.
           VERCEL_ORG_ID: team_nIr8FIk1aHaczeM9eK0Qobfu
           VERCEL_PROJECT_ID: prj_CVEuzY6WJp9SUS3r8AELmwnqypXv
-        run: |
-          if [ -z "$VERCEL_TOKEN" ]; then
-            echo "VERCEL_TOKEN not set -- skipping dashboard deploy"
-            exit 0
-          fi
-          mkdir -p site/api
-          PYTHONPATH=src python scripts/make_dashboard.py --out site/index.html
-          npx vercel deploy site --prod --yes --token "$VERCEL_TOKEN" \
-            || echo "!! dashboard deploy failed -- paper state already persisted" >&2
+        run: bash scripts/deploy_paper_dashboard.sh

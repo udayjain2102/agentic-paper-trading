@@ -1,27 +1,77 @@
-"""Irreversible failures under the forward paper-trading bar."""
+"""Forward paper calendars, drawdown breaches and conditional weekday forecasts."""
 
+import re
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
+
+from .evidence import POSITION_PATTERN, csv_source
+from .sessions import valid_sessions
 
 MAX_DRAWDOWN = -0.03
 EXCLUDED_LIMIT = 0.10
+DRAWDOWN_TOLERANCE = 1e-12
 
 
-def _pos_frames(record_dir: Path) -> dict[str, pd.DataFrame]:
+class EvidenceError(ValueError):
+    """Bounded, public-safe description of an invalid evidence file."""
+
+
+def dated_frame(path: Path, columns: list[str] | None) -> pd.DataFrame:
+    """Read a genuine sequence of session dates without dropping or sorting rows."""
+    if path.is_symlink() or not path.is_file():
+        raise EvidenceError(f"{path.name}: missing or unsafe file")
+    try:
+        usecols = ["date", *columns] if columns is not None else None
+        df = pd.read_csv(csv_source(path), usecols=usecols, dtype={"date": str, "pos": str})
+        if not df["date"].str.match(r"^\d{4}-\d{2}-\d{2}(?:$|[T ])", na=False).all():
+            raise ValueError("incomplete date")
+        dates = pd.DatetimeIndex(pd.to_datetime(df.pop("date"), format="ISO8601"))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise EvidenceError(f"{path.name}: unreadable columns or dates") from exc
+    if dates.hasnans or dates.tz is not None or not dates.equals(dates.normalize()):
+        raise EvidenceError(f"{path.name}: invalid session date")
+    if not dates.is_unique:
+        day = dates[dates.duplicated()][0].date()
+        raise EvidenceError(f"{path.name}: duplicate date {day}")
+    if not dates.is_monotonic_increasing:
+        raise EvidenceError(f"{path.name}: dates out of order")
+    df.index = dates
+    if "pos" in df:
+        if not df["pos"].str.fullmatch(POSITION_PATTERN, na=False).all():
+            raise EvidenceError(f"{path.name}: invalid or non-finite pos")
+        df["pos"] = df["pos"].astype(float)
+    if "net" in df and len(df):
+        if df["net"].dtype.kind not in "iuf" or not np.isfinite(df["net"]).all():
+            raise EvidenceError(f"{path.name}: invalid or non-finite net")
+    return df
+
+
+def _pos_frames(record_dir: Path, symbols: list[str]) -> dict[str, pd.DataFrame]:
     frames = {}
-    for path in sorted(record_dir.glob("pos_*.csv")):
-        df = pd.read_csv(path, parse_dates=["date"]).set_index("date").sort_index()
-        if len(df):
-            frames[path.stem.removeprefix("pos_")] = df
+    for sym in symbols:
+        path = record_dir / f"pos_{sym}.csv"
+        df = dated_frame(path, ["pos", "status"])
+        if df.empty or not df["status"].isin(["ok", "legacy", "failed"]).all():
+            raise EvidenceError(f"{path.name}: empty or unknown decision status")
+        frames[sym] = df
     return frames
 
 
 def date_detail(record_dir: Path, run: dict, returns: pd.Series, *,
-                data_dir: Path | None = None, agent: bool = True) -> dict:
+                data_dir: Path | None = None, agent: bool = True,
+                strict: bool = False) -> dict:
     """Candidate dates and the dates that could still contribute before judgment."""
-    frames = _pos_frames(record_dir) if agent else {}
+    symbols = run.get("symbols")
+    if symbols is None and not strict:
+        symbols = sorted(p.stem[4:] for p in record_dir.glob("pos_*.csv"))
+    if not isinstance(symbols, list) or not all(
+        isinstance(s, str) and re.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}", s) for s in symbols
+    ) or len(set(symbols)) != len(symbols):
+        raise EvidenceError("run.json: invalid symbols")
+    frames = _pos_frames(record_dir, symbols) if agent else {}
     all_dates = set().union(*(set(df.index) for df in frames.values()))
     first_ret = returns.index.min() if len(returns) else None
     last_ret = returns.index.max() if len(returns) else None
@@ -29,24 +79,25 @@ def date_detail(record_dir: Path, run: dict, returns: pd.Series, *,
     if "start" not in run and first_ret is None and agent:
         # Older dashboard snapshots can lack run.json and scored returns.
         # The legacy seed is outside the candidate window in that case.
-        starts = [df.index[df["status"].fillna("legacy") != "legacy"].min()
-                  for df in frames.values() if "status" in df]
+        starts = [df.index[df["status"] != "legacy"].min() for df in frames.values()]
         start_raw = min((d for d in starts if pd.notna(d)), default=None)
         if start_raw is None:
             all_dates = set()
-    symbols = run.get("symbols", frames)
-    bar_paths = {sym: data_dir / f"{sym}.csv" for sym in symbols
-                 if Path(sym).name == sym} \
+    bar_paths = {sym: data_dir / f"{sym}.csv" for sym in symbols} \
         if data_dir is not None else {}
     from_bars = bool(bar_paths) and all(path.is_file() for path in bar_paths.values())
     start = pd.Timestamp(start_raw) if start_raw and not pd.isna(start_raw) else None
     last_pos = max(all_dates, default=None) if agent else last_ret
-    bar_dates = {
-        sym: pd.DatetimeIndex(pd.read_csv(path, usecols=["date"],
-                                          parse_dates=["date"])["date"])
-        .unique().sort_values()
-        for sym, path in bar_paths.items()
-    } if from_bars else {}
+    bar_dates = {}
+    if strict or from_bars:
+        for sym, path in bar_paths.items():
+            bars = dated_frame(path, []).index
+            # forward._net_series requires each leg's entry and following bar.
+            if strict and (not len(bars) or not returns.index.isin(bars[:-1]).all()):
+                raise EvidenceError(f"{path.name}: missing entry or next bar for scored return")
+            if strict and not valid_sessions(bars):
+                raise EvidenceError(f"{path.name}: non-session price date")
+            bar_dates[sym] = bars
     candidate_dates = set().union(*bar_dates.values()) if from_bars else all_dates
     candidates = {d for d in candidate_dates
                   if last_pos is not None and d <= last_pos
@@ -56,18 +107,19 @@ def date_detail(record_dir: Path, run: dict, returns: pd.Series, *,
 
     excluded: set = set()
     permanent: set = set()
-    # A missing position before a symbol's anchor will be seeded as legacy.
+    # An absent prefix is ambiguous. Unlike an interior gap it has no
+    # position anchor and cannot be inferred to be an undecided day.
     for sym, bars in bar_dates.items():
         if agent and len(bars):
-            anchor = frames[sym].index.min() if sym in frames else bars[-1]
-            permanent.update(d for d in candidates if d < anchor and d in bars)
+            anchor = frames[sym].index.min()
+            if any(d < anchor and d in bars for d in candidates):
+                raise EvidenceError(f"pos_{sym}.csv: eligible bar before first position")
+            if strict and not frames[sym].index[frames[sym].index >= start].isin(bars).all():
+                raise EvidenceError(f"pos_{sym}.csv: position outside price calendar")
     for sym, df in frames.items():
         idx = df.index
-        status = df["status"] if "status" in df.columns else \
-            pd.Series("legacy", index=idx)
+        status = df["status"]
         if from_bars:
-            if sym not in bar_dates:
-                continue
             bars = bar_dates[sym]
             idx = bars[(bars >= idx.min()) & (bars <= last_pos)]
             missing = ~idx.isin(df.index)
@@ -122,8 +174,8 @@ def sessions_left(detail: dict | None, returns: pd.Series, judge_date: date) -> 
 def locked(criterion_key: str, *, max_drawdown: float | None = None,
            days: int = 0, required_days: int = 0, excluded: int = 0,
            candidate: int = 0, remaining_bdays: int = 0,
-           drawdown_tolerance: float = 1e-9) -> bool:
-    """Check whether a criterion is impossible to meet even with every remaining weekday."""
+           drawdown_tolerance: float = DRAWDOWN_TOLERANCE) -> bool:
+    """Day-count limits assume an on-time run. Only drawdown is irreversible."""
     if criterion_key == "maxdd":
         # Compound returns can land slightly below the exact boundary.
         return (max_drawdown is not None

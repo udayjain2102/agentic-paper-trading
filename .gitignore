@@ -1,25 +1,98 @@
+# Python environments and local checks
 __pycache__/
 *.py[cod]
 .venv/
 venv/
-.env
 *.egg-info/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
 .DS_Store
+.idea/
+.vscode/*
+!.vscode/launch.json
 
-# Runtime state (never commit account data / audit trail)
+# Credentials and per-machine configuration
+.env
+.env.*
+*.env
+*.env.*
+!.env.example
+.envrc
+.mcp.json
+credentials*.json
+secrets*.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local account state and exports. The scheduled writer has its own allowlist.
 journal/
 state/
 HALT
+.rhagent/
+*.sqlite
+*.sqlite-*
+*.sqlite.*
+*.sqlite3
+*.sqlite3-*
+*.sqlite3.*
+*.db
+*.db-*
+*.db.*
+swing_orders.lock
+*.jsonl
+!experiments/results.jsonl
+paper_account*.json
+paper_account.json.*
+.paper_account.json.*
+.swing-audit-*
+.*.jsonl.*
+agent_memory*.md
+pos_*.csv
+positions.csv
+paper_orders.csv
+paper_orders.jsonl.*
+decisions.json
+orders.csv
+executions.csv
+fills.csv
+*.log
+logs/
 data/
+data_long/
 
+# All current HTML is generated. A custom private build can have any filename.
+site/
+paper-site/
+.vercel/
+node_modules/
+*.[Hh][Tt][Mm][Ll]
+*.[Hh][Tt][Mm]
+.*.[Hh][Tt][Mm][Ll].*
+.*.[Hh][Tt][Mm].*
+!tests/fixtures/**/*.html
+!tests/fixtures/**/synthetic*.jsonl
 
-# graphify output — local tooling artifact, unrelated to trading
+# Local development and agent state
+.tmp/
+.claude/worktrees/
+.claude/settings.local.json
+.claude/.cc-writes
+.claude/projects/
+.claude/sessions/
+.claude/scheduled_tasks.*
+.claude/mailbox/
+.claude/checkpoints/
+.claude/agent-registry.json
+.claude/routines/.state/
 graphify-out/
-src/graphify-out/
 .codex/
 .superpowers/
 deploy_api/
-
-# Long price history for experiments/ (refetch with experiments/fetch_prices.py)
-data_long/

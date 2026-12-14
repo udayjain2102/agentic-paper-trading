@@ -1,93 +1,165 @@
-"""Swing-trade bridge: forward-record targets -> real orders.
-
-Reads the latest decided positions from a forward eval dir
-(``pos_<SYM>.csv``, the same freeze-to-disk cache ``_agent_positions`` and
-``_model_positions`` maintain), diffs them against the broker's actual
-positions, and routes every change through ``OrderExecutor`` — so the
-guardrails in config.yaml (per-trade cap, deployed cap, order rate, daily
-loss kill-switch) apply to real money exactly as they do on paper.
-
-Swing format: positions are held until the target changes, not rebalanced
-daily. This module only trades the DELTA — a name whose target didn't move
-produces no order, which is what keeps turnover (and PDT exposure) low.
-
-Long-only v1: a target of -1 is treated as flat (sell any held shares, never
-open a short). The mean_reversion record is effectively long-only anyway.
-"""
+"""Preview a validated forward record. Only injected mock brokers can submit."""
 
 from __future__ import annotations
 
 import argparse
-import os
+import csv
+import hashlib
+import math
+import re
+import sqlite3
 import sys
+from dataclasses import replace
+from datetime import date, datetime
 from pathlib import Path
+from typing import Callable
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from . import swing_orders
+from .bar_lock import dated_frame
+from .broker import MockBroker
 from .config import load
+from .evidence import POSITION_PATTERN, csv_source, in_directory, read_json
 from .executor import OrderExecutor
-from .guardrails import Account, Limits, RunState
+from .guardrails import (
+    Account, Limits, Order, RunState, check_halted, finite_amount, positive_amount, validate_order,
+)
 from .journal import Journal
+from .sessions import latest_completed_session, valid_sessions
+
+ROOT = Path(__file__).resolve().parents[2]
+HALT_FILE = Path("HALT")
+SWING_STATE = Path.home() / ".rhagent" / "swing"
+
+
+def _halted() -> bool:
+    return any(p.exists() or p.is_symlink() for p in
+               (HALT_FILE, ROOT / "HALT", SWING_STATE / "HALT"))
+
+
+def _confirmed_decision_day(value: str | None) -> date:
+    latest = latest_completed_session(datetime.now(ZoneInfo("America/New_York")))
+    if value != latest.isoformat():
+        raise ValueError(f"--decision-date must match the latest completed NYSE session ({latest})")
+    return latest
+
+
+def _target(value: object) -> float:
+    if not finite_amount(value) or value not in (-1, 0, 1):
+        raise ValueError("position must be -1, 0 or 1")
+    return float(value)
 
 
 def latest_targets(eval_dir: Path) -> tuple[dict[str, float], pd.Timestamp | None]:
-    """Latest decided target per symbol across pos_*.csv files.
+    """Read a complete, synchronous decision. Never carry over a failed or stale row."""
+    targets = {}
+    latest = None
+    for path in sorted(eval_dir.glob("pos_*.csv")):
+        symbol = path.stem[4:]
+        if not re.fullmatch("[A-Z]{1,5}", symbol) or path.is_symlink() or not path.is_file():
+            raise ValueError("invalid frozen position file")
+        with csv_source(path) as file:
+            reader = csv.reader(file, strict=True)
+            if next(reader, None) != ["date", "pos", "status"]:
+                raise ValueError(f"{symbol}: expected date, pos and status")
+            dates = []
+            for raw, pos, status in reader:
+                day = date.fromisoformat(raw)
+                if day.isoformat() != raw or (dates and day <= dates[-1]):
+                    raise ValueError(f"{symbol}: invalid, duplicate or unordered decision date")
+                dates.append(day)
+                # Validate before conversion. A tiny nonzero could round to an exit.
+                if not re.fullmatch(POSITION_PATTERN, pos):
+                    raise ValueError(f"{symbol}: expected position -1, 0 or 1")
+                target = float(pos)
+                if status not in {"ok", "legacy", "failed"}:
+                    raise ValueError(f"{symbol}: unknown decision status")
+            if (not valid_sessions(pd.DatetimeIndex(dates)) or status != "ok"
+                    or (latest and latest != dates[-1])):
+                raise ValueError(f"{symbol}: missing, failed or mixed-date latest decision")
+            targets[symbol] = target
+            latest = dates[-1]
+    return targets, pd.Timestamp(latest) if latest else None
 
-    Returns (targets, newest_decision_date). Rows with status != "ok" are
-    skipped — a failed/legacy decision is not a position we should trade.
-    """
-    targets: dict[str, float] = {}
-    newest = None
-    for f in sorted(eval_dir.glob("pos_*.csv")):
-        sym = f.stem[4:]
-        df = pd.read_csv(f)
-        if "status" in df.columns:
-            ok = df[df["status"] == "ok"]
-            if ok.empty:
-                continue
-            row = ok.iloc[-1]
-        else:
-            row = df.iloc[-1]
-        targets[sym] = float(row["pos"])
-        d = pd.Timestamp(row["date"])
-        newest = d if newest is None or d > newest else newest
-    return targets, newest
+
+def _live_record_targets(eval_dir: Path, symbols: list[str], decision_day: date) -> dict[str, float]:
+    targets, day = latest_targets(eval_dir)
+    if day != pd.Timestamp(decision_day) or set(targets) != set(symbols):
+        raise ValueError(f"expected all configured decisions for {decision_day}")
+    return targets
 
 
-def strategy_targets(cfg, cache_dir: str = "data",
-                     today=None) -> tuple[dict[str, float], object]:
-    """Latest positions for rule-based records (mean_reversion etc.).
-
-    These records don't freeze pos_*.csv — forward.py recomputes positions
-    live from cached bars via Strategy.positions + the conviction overlay.
-    We mirror that exactly (same get_bars/build/apply_conviction calls) and
-    take each symbol's position on the newest shared bar date.
-    """
-    from datetime import date, timedelta
-
-    import pandas as pd
-
-    from .data import get_bars
+def strategy_targets(cfg, cache_dir: str = "data", *,
+                     decision_day: date) -> tuple[dict[str, float], pd.Timestamp]:
+    """Compute the configured rule over local bars for the entire universe."""
+    from .overlay import apply_conviction
     from .strategies import build
 
-    today = today or date.today()
-    start = (today - timedelta(days=400)).isoformat()
-    bars = get_bars(cfg.strategy.universe, start, today.isoformat(),
-                    cache_dir=cache_dir)
     strat = build(cfg.strategy.name, cfg.strategy.params)
-    pos = {s: strat.positions(bars[s]) for s in cfg.strategy.universe
-           if s in bars}
-    if getattr(cfg.strategy, "overlay", "none") == "conviction":
-        from .overlay import apply_conviction
-        pos = {s: apply_conviction(pos[s], strat.signal(bars[s]))
-               for s in pos}
-    elif getattr(cfg.strategy, "overlay", "none") not in ("none", ""):
-        raise SystemExit(
-            f"overlay {cfg.strategy.overlay!r} not supported by swing_trade "
-            "(only 'conviction' is wired into the forward path)")
-    last_date = max(p.index.max() for p in pos.values())
-    return ({s: float(p.asof(last_date)) for s, p in pos.items()},
-            pd.Timestamp(last_date))
+    overlay = getattr(cfg.strategy, "overlay", "none")
+    if overlay not in ("none", "", "conviction"):
+        raise ValueError(f"unsupported swing overlay {overlay!r}")
+    targets = {}
+    expected = pd.Timestamp(decision_day)
+    for symbol in cfg.strategy.universe:
+        frame = dated_frame(Path(cache_dir) / f"{symbol}.csv", ["close"])
+        if frame.empty or frame.index[-1] != expected:
+            raise ValueError(f"{symbol}: cache must end with a unique bar for {decision_day}")
+        if not valid_sessions(frame.index, consecutive=True):
+            raise ValueError(f"{symbol}: missing or non-session price bar")
+        if not frame["close"].map(positive_amount).all():
+            raise ValueError(f"{symbol}: cached closes must be finite and positive")
+        signal = strat.signal(frame)
+        if not math.isfinite(float(signal.get(expected, float("nan")))):
+            raise ValueError(f"{symbol}: no finite strategy signal for {decision_day}")
+        pos = strat.positions(frame)
+        if overlay == "conviction":
+            pos = apply_conviction(pos, signal)
+        targets[symbol] = _target(float(pos.get(expected, float("nan"))))
+    return targets, expected
+
+
+def _input_hashes(cfg, eval_dir: Path) -> dict[Path, bytes]:
+    """Detect changes even when prices move without flipping the final target."""
+    if (eval_dir / ".pending").exists() or (eval_dir / ".pending").is_symlink():
+        raise ValueError("forward record update pending")
+    files = [eval_dir / "run.json", *eval_dir.glob("pos_*.csv")]
+    if eval_dir.name not in {"agent", "agent_ctx"}:
+        files.extend(Path("data") / f"{symbol}.csv" for symbol in cfg.strategy.universe)
+    if Path("config.yaml").exists():
+        files.append(Path("config.yaml"))
+    digests = {}
+    for path in files:
+        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+            raise ValueError(f"missing or unsafe swing input {path.name}")
+        digests[path] = hashlib.sha256(path.read_bytes()).digest()
+    return digests
+
+
+def _select_targets(cfg, eval_dir: Path, day: date) -> tuple[dict[str, float], str]:
+    strategy = cfg.strategy
+    agent = eval_dir.name in {"agent", "agent_ctx"}
+    path = eval_dir / "run.json"
+    run = read_json(path)
+    legacy = eval_dir.name == strategy.name
+    expected = {
+        "run_id": eval_dir.name, "engine": "agent" if agent else strategy.name,
+        "symbols": strategy.universe,
+        "cost_bps": 1 if legacy else getattr(strategy, "cost_bps", 7),
+        "fill_mode": "close" if legacy else getattr(strategy, "fill_mode", "next_open"),
+    }
+    if (not isinstance(run, dict) or not finite_amount(run.get("cost_bps"))
+            or any(run.get(k) != v for k, v in expected.items())
+            or (agent and run.get("market_context") is not (eval_dir.name == "agent_ctx"))):
+        raise ValueError("run.json does not match the requested record and strategy")
+    if agent:
+        return _live_record_targets(eval_dir, strategy.universe, day), "pos_*.csv"
+    if any(eval_dir.glob("pos_*.csv")):
+        raise ValueError("unexpected frozen decisions in rule record")
+    targets, _ = strategy_targets(cfg, decision_day=day)
+    return targets, "local strategy recompute"
 
 
 def plan_orders(
@@ -97,125 +169,260 @@ def plan_orders(
     *,
     min_trade_usd: float = 5.0,
 ) -> list[tuple[str, str, float]]:
-    """Diff targets vs actual positions -> [(symbol, side, notional_usd)].
-
-    Budget: deploy up to limits.total_deployed_max_usd equally across the
-    names the record wants long. Buys are clipped to per_trade_max_usd and
-    available buying power; sells never exceed the held position value.
-    Names held at the broker but absent from (or flat in) the targets are
-    liquidated — the record saying "flat" is an order to exit.
-    """
-    held_names = [s for s, t in targets.items() if t > 0]
-    budget = min(limits.total_deployed_max_usd, account.buying_power_usd)
-    per_name = budget / len(held_names) if held_names else 0.0
-
-    orders: list[tuple[str, str, float]] = []
-    wanted: dict[str, float] = {}
-    for s, t in targets.items():
-        wanted[s] = per_name if t > 0 else 0.0
-    # Anything the broker holds that the record doesn't want at all.
-    for s, val in account.position_values.items():
-        if s not in wanted:
-            wanted[s] = 0.0
-
-    for s in sorted(set(wanted) | set(account.position_values)):
-        target_val = wanted.get(s, 0.0)
-        cur_val = account.position_values.get(s, 0.0)
+    """Size the whole portfolio first. Only a flat or negative target permits a full exit."""
+    longs = sum(_target(t) > 0 for t in targets.values())
+    per_name = limits.total_deployed_max_usd / longs if longs else 0.0
+    orders = []
+    for symbol, target in sorted(targets.items()):
+        target_val = per_name if target > 0 else 0.0
+        cur_val = account.position_values.get(symbol, 0.0)
         delta = target_val - cur_val
         if delta >= min_trade_usd:
-            notional = min(delta, limits.per_trade_max_usd,
-                           account.buying_power_usd)
+            notional = min(delta, limits.per_trade_max_usd, account.buying_power_usd)
             if notional >= min_trade_usd:
-                orders.append((s, "buy", notional))
-        elif delta <= -min_trade_usd:
-            notional = min(-delta, cur_val)
-            if notional >= min_trade_usd:
-                orders.append((s, "sell", notional))
+                orders.append((symbol, "buy", notional))
+        elif delta <= -min_trade_usd and (target <= 0 or target_val > 0):
+            orders.append((symbol, "sell", min(-delta, cur_val)))
     return orders
 
 
-def _build_broker(dry_run: bool):
-    """MockBroker for dry-run; McpBroker over mcp_session when live."""
-    if dry_run:
-        from .broker import MockBroker
-        return MockBroker()
-    url = os.environ.get("ROBINHOOD_MCP_URL", "")
-    token = os.environ.get("ROBINHOOD_MCP_TOKEN", "")
-    if not (url and token):
-        raise SystemExit(
-            "live mode needs ROBINHOOD_MCP_URL and ROBINHOOD_MCP_TOKEN "
-            "(OAuth bearer from an authenticated MCP session)")
-    from .broker import McpBroker
-    from .mcp_session import mcp_session
-    session_cm = mcp_session(url, token)
-    session = session_cm.__enter__()
-    return McpBroker(session), session_cm
+def _build_broker(dry_run: bool) -> MockBroker:
+    if not dry_run:
+        raise ValueError("Robinhood submission and client-order lookup mappings are unverified")
+    return MockBroker()
+
+
+def _audit(ledger, journal, event, **fields):
+    if ledger is None:
+        journal.record(event, **fields)
+    else:
+        with ledger:
+            swing_orders.record(ledger, event, **fields)
+        swing_orders.flush(ledger, journal)
+
+
+def _check_account(account, limits, ledger, journal):
+    halted, reason = check_halted(account, limits, _halted())
+    if halted:
+        _audit(ledger, journal, "swing_halted", reason=reason)
+        raise ValueError(reason)
+    if (not finite_amount(account.buying_power_usd) or account.buying_power_usd < 0
+            or not finite_amount(account.total_position_value_usd)
+            or account.total_position_value_usd < 0
+            or set(account.position_values) != account.positions
+            or not all(positive_amount(v) for v in account.position_values.values())
+            or not math.isclose(sum(account.position_values.values()),
+                                account.total_position_value_usd, rel_tol=0, abs_tol=0.01)):
+        raise ValueError("missing or inconsistent account marks, cash or exposure")
+
+
+def _run_order_batch(broker: MockBroker, journal: Journal, limits: Limits, targets: dict[str, float],
+                     min_trade_usd: float, *, managed: set[str], decision_date: str,
+                     eval_dir: Path,
+                     ledger: swing_orders.Ledger | None = None,
+                     revalidate: Callable[[], None] | None = None) -> int:
+    if ledger is None:
+        opening = capacity = broker.get_account()
+    else:
+        snapshot = broker.get_swing_account()
+        opening = snapshot.account
+    _check_account(opening, limits, ledger, journal)
+    if ledger is not None:
+        capacity = swing_orders.budget(ledger, snapshot, decision_date, eval_dir).available
+    planned = plan_orders(targets, opening, limits, min_trade_usd=min_trade_usd)
+    orders = [Order(*ticket) for ticket in planned if ticket[0] in managed]
+    print(f"{len(orders)} order(s) planned ({'DRY-RUN' if ledger is None else 'SIMULATION'})")
+    state = RunState()
+    reserved = 0.0
+
+    def current_budget(exclude=""):
+        snapshot = broker.get_swing_account()
+        _check_account(snapshot.account, limits, ledger, journal)
+        budget = swing_orders.budget(ledger, snapshot, decision_date, eval_dir, exclude=exclude)
+        account = budget.available
+        # Even a freshly booked sale cannot finance another ticket in this batch.
+        available = replace(
+            account, buying_power_usd=min(account.buying_power_usd, capacity.buying_power_usd - reserved),
+            total_position_value_usd=max(account.total_position_value_usd,
+                                         capacity.total_position_value_usd + reserved),
+        )
+        return replace(budget, available=available)
+
+    for order in orders:
+        symbol, side, amount = order.symbol, order.side, order.notional_usd
+        if ledger is None:
+            _check_account(opening, limits, ledger, journal)
+            available = replace(opening, buying_power_usd=opening.buying_power_usd - reserved,
+                                total_position_value_usd=opening.total_position_value_usd + reserved)
+            preview = OrderExecutor(broker=broker, account=available, limits=limits,
+                                    run_state=state, journal=journal, dry_run=True)
+            result = preview.execute(symbol, side, amount)
+            if result.accepted and side == "buy":
+                reserved += amount
+            print(f"  {'INTENDED' if result.accepted else 'REJECTED'} {side} {symbol} "
+                  f"${amount:.2f} {result.reason or ''}")
+            continue
+
+        budget = current_budget()
+        available = budget.available
+        if budget.state.orders_placed >= limits.max_orders_per_run:
+            print("  Session order limit reached.")
+            break
+        if symbol in budget.blocked:
+            print(f"  SKIPPED {symbol}: prior attempt or unbooked fill")
+            continue
+        if available.position_values.get(symbol) != opening.position_values.get(symbol):
+            raise ValueError("position changed since planning")
+        allowed, reason = validate_order(order, available, budget.state, limits)
+        if allowed and side == "buy" and budget.unbooked_sale:
+            allowed, reason = False, "A sale has not reached the account's realized P&L."
+        if not allowed:
+            _audit(ledger, journal, "order_rejected", symbol=symbol, side=side,
+                   notional_usd=amount, reason=reason)
+            print(f"  BLOCKED {side} {symbol} ${amount:.2f}: {reason}")
+            continue
+        new_position = side == "buy" and symbol not in available.positions
+        intent = swing_orders.reserve(ledger, decision_date, order, new_position)
+
+        def preflight():
+            if not swing_orders.reconcile(ledger, broker, journal, exclude=intent.client_order_id):
+                raise ValueError("broker history changed before dispatch")
+            fresh = current_budget(intent.client_order_id)
+            allowed, reason = validate_order(order, fresh.available, fresh.state, limits)
+            if (not allowed or symbol in fresh.blocked or (side == "buy" and fresh.unbooked_sale)
+                    or fresh.available.position_values.get(symbol) != available.position_values.get(symbol)):
+                raise ValueError(reason or "account changed before dispatch")
+            swing_orders.verify_identity(ledger, broker.get_swing_identity())
+            if revalidate is None:
+                raise ValueError("missing swing evidence verification")
+            revalidate()
+            if _confirmed_decision_day(decision_date).isoformat() != decision_date or _halted():
+                raise ValueError("HALT or session change before dispatch")
+
+        receipt = swing_orders.submit(ledger, broker, journal, intent, order, preflight)
+        swing_orders.check_stop(ledger)
+        progress = ("fill unknown" if receipt.status == "unknown"
+                    else f"confirmed filled ${receipt.filled_notional_usd:.2f}")
+        print(f"  {receipt.status.upper()} {side} {symbol} (requested ${amount:.2f}, {progress})")
+        if not swing_orders.is_terminal(receipt.status):
+            print("Trading paused until the order is reconciled.", file=sys.stderr)
+            return 1
+        if side == "buy":
+            reserved += receipt.filled_notional_usd
+        current_budget()  # Check a late halt or realized loss even on the last ticket.
+    return 0
+
+
+def _run_swing(journal_path: Path, *, limits: Limits | None = None,
+               targets: dict[str, float] | None = None, min_trade_usd: float = 5.0,
+               managed: set[str] | None = None, decision_date: str = "", dry_run: bool = False,
+               eval_dir: Path | None = None,
+               revalidate: Callable[[], None] | None = None) -> int:
+    try:
+        swing_orders.check_journal(journal_path)
+        if any(in_directory(journal_path, base / folder)
+               for base in {ROOT, Path.cwd()} for folder in ("data", "journal", "site")):
+            raise ValueError("swing audit cannot write into paper records, prices or public pages")
+        ledger_path = SWING_STATE / "swing_orders.sqlite3"
+        if not dry_run:
+            for base in {ROOT, Path.cwd()}:
+                legacy = base / "state" / ledger_path.name
+                if legacy == ledger_path:
+                    continue
+                for path in swing_orders.ledger_files(legacy):
+                    if path.exists() or path.is_symlink():
+                        raise ValueError("legacy checkout ledger requires manual reconciliation")
+        broker = _build_broker(dry_run)
+        if not isinstance(broker, MockBroker):
+            raise ValueError("only injected mock brokers are supported")
+        if dry_run:
+            return _run_order_batch(broker, Journal(journal_path), limits, targets, min_trade_usd,
+                                    managed=managed, decision_date=decision_date, eval_dir=eval_dir)
+        with swing_orders.locked_ledger(ledger_path, broker.get_swing_identity()) as ledger:
+            journal = Journal(journal_path)
+            resolved = swing_orders.reconcile(ledger, broker, journal)
+            swing_orders.check_stop(ledger)
+            if not resolved:
+                print("Trading paused: unresolved swing orders remain.", file=sys.stderr)
+                return 1
+            if targets is None:
+                print("No unresolved swing orders remain.")
+                return 0
+            try:
+                return _run_order_batch(broker, journal, limits, targets, min_trade_usd,
+                                        managed=managed, ledger=ledger, decision_date=decision_date,
+                                        eval_dir=eval_dir, revalidate=revalidate)
+            finally:
+                swing_orders.flush(ledger, journal)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        print(f"Trading blocked: {exc}", file=sys.stderr)
+        return 1
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="rhagent.swing_trade")
-    p.add_argument("--eval-id", default="mean_reversion_real",
-                   help="forward record dir under --out-dir")
+    p.add_argument("--eval-id", default="mean_reversion_real", help="forward record under --out-dir")
     p.add_argument("--out-dir", default="journal/forward")
-    p.add_argument("--dry-run", action="store_true", default=True)
-    p.add_argument("--live", action="store_true",
-                   help="place real orders via the Robinhood MCP")
-    p.add_argument("--journal", default="journal/swing_trades.jsonl")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="preview orders (default)")
+    mode.add_argument("--live", action="store_true", help="disabled pending broker verification")
+    mode.add_argument("--reconcile-only", action="store_true", help="requires a verified test adapter")
+    p.add_argument("--managed-symbol", action="append", help="repeat for each strategy-owned symbol")
+    p.add_argument("--decision-date", help="latest completed NYSE session (YYYY-MM-DD)")
+    p.add_argument("--journal", type=Path)
     p.add_argument("--min-trade-usd", type=float, default=5.0)
     args = p.parse_args(sys.argv[1:] if argv is None else argv)
+    if args.reconcile_only:
+        return _run_swing(args.journal or SWING_STATE / "swing_trades.jsonl")
     dry_run = not args.live
+    if not positive_amount(args.min_trade_usd):
+        p.error("--min-trade-usd must be finite and positive")
+    if _halted():
+        print("HALT file present — trading halted by operator.", file=sys.stderr)
+        return 1
 
-    cfg = load()
-    limits = Limits(
-        per_trade_max_usd=cfg.limits.per_trade_max_usd,
-        total_deployed_max_usd=cfg.limits.total_deployed_max_usd,
-        max_new_positions_per_run=cfg.limits.max_new_positions_per_run,
-        max_orders_per_run=cfg.limits.max_orders_per_run,
-        daily_loss_limit_usd=cfg.limits.daily_loss_limit_usd,
-    )
-
-    eval_dir = Path(args.out_dir) / args.eval_id
-    if list(eval_dir.glob("pos_*.csv")):
-        targets, newest = latest_targets(eval_dir)
-        src = "pos_*.csv"
-    else:
-        targets, newest = strategy_targets(cfg)
-        src = "strategy recompute"
-    if not targets:
-        raise SystemExit(f"no positions resolvable under {eval_dir}")
-    long_n = sum(1 for t in targets.values() if t > 0)
-    print(f"record {args.eval_id} ({src}): {len(targets)} symbols, "
-          f"{long_n} long, newest decision {newest.date() if newest is not None else '?'}")
-
-    built = _build_broker(dry_run)
-    if isinstance(built, tuple):
-        broker, session_cm = built
-    else:
-        broker, session_cm = built, None
     try:
-        account = broker.get_account()
-        journal = Journal(args.journal)
-        executor = OrderExecutor(broker=broker, account=account, limits=limits,
-                                 run_state=RunState(), journal=journal,
-                                 dry_run=dry_run)
-        orders = plan_orders(targets, account, limits,
-                             min_trade_usd=args.min_trade_usd)
-        print(f"{len(orders)} order(s) planned "
-              f"({'DRY-RUN' if dry_run else 'LIVE'})")
-        placed = rejected = 0
-        for sym, side, notional in orders:
-            r = executor.execute(sym, side, notional)
-            tag = "PLACED" if r.placed else ("OK " if r.accepted else "REJ ")
-            print(f"  {tag} {side:4s} {sym:6s} ${notional:8.2f}"
-                  + (f"  ({r.reason})" if r.reason else ""))
-            placed += r.placed
-            rejected += (not r.accepted)
-        print(f"done: {placed} placed, {rejected} rejected, "
-              f"{len(orders) - placed - rejected} dry-run accepted")
-    finally:
-        if session_cm is not None:
-            session_cm.__exit__(None, None, None)
-    return 0
+        cfg = load()
+        if (not cfg.strategy or not cfg.strategy.universe
+                or not all(isinstance(s, str) and re.fullmatch("[A-Z]{1,5}", s)
+                           for s in cfg.strategy.universe)
+                or len(set(cfg.strategy.universe)) != len(cfg.strategy.universe)):
+            raise ValueError("invalid strategy universe")
+        if args.live or args.managed_symbol is not None or args.decision_date is not None:
+            day = _confirmed_decision_day(args.decision_date)
+            managed = set(args.managed_symbol or [])
+            if not managed or not managed <= set(cfg.strategy.universe):
+                raise ValueError("provide --managed-symbol from the configured strategy universe")
+        else:
+            day = latest_completed_session(datetime.now(ZoneInfo("America/New_York")))
+            managed = set(cfg.strategy.universe)
+        if (args.eval_id != Path(args.eval_id).name or args.eval_id not in
+                {"agent", "agent_ctx", cfg.strategy.name, f"{cfg.strategy.name}_real"}):
+            raise ValueError("unknown forward record")
+        eval_dir = Path(args.out_dir) / args.eval_id
+        selected = _input_hashes(cfg, eval_dir)
+
+        def revalidate():
+            if selected != _input_hashes(cfg, eval_dir):
+                raise ValueError("swing decision inputs changed since selection")
+
+        targets, src = _select_targets(cfg, eval_dir, day)
+        revalidate()
+        if args.journal and in_directory(args.journal, eval_dir.parent):
+            raise ValueError("swing audit cannot share the forward record")
+    except (ValueError, OSError, TypeError, KeyError, csv.Error, OverflowError) as exc:
+        print(f"Target selection blocked: {exc}", file=sys.stderr)
+        return 1
+    print(f"record {args.eval_id} ({src}): {len(targets)} symbols, "
+          f"{sum(t > 0 for t in targets.values())} long, decision {day}")
+    if _halted():
+        print("HALT file present — trading halted by operator.", file=sys.stderr)
+        return 1
+    default = ROOT / "state" / "swing_preview.jsonl" if dry_run else SWING_STATE / "swing_trades.jsonl"
+    return _run_swing(args.journal or default, limits=cfg.limits, targets=targets,
+                      managed=managed, min_trade_usd=args.min_trade_usd,
+                      dry_run=dry_run, decision_date=day.isoformat(), eval_dir=eval_dir,
+                      revalidate=revalidate)
 
 
 if __name__ == "__main__":

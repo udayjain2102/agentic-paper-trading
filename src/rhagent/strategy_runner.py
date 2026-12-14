@@ -12,16 +12,22 @@ notional, so a smaller-than-notional holding isn't over-sold into a short.
 
 from __future__ import annotations
 
+from numbers import Real
+
 import pandas as pd
 
 
 def _order_for(
     symbol: str,
-    target: int,
+    target: Real,
     is_held: bool,
     notional_usd: float,
     held_values: dict[str, float] | None = None,
 ) -> tuple[str, str, float] | None:
+    # Converting before validation turns a fractional decision into a sale.
+    if (isinstance(target, bool) or not isinstance(target, Real)
+            or target not in (-1, 0, 1)):
+        raise ValueError(f"{symbol}: strategy target must be exactly -1, 0 or 1")
     if target == 1 and not is_held:
         return (symbol, "buy", notional_usd)
     if target == 0 and is_held:
@@ -42,7 +48,7 @@ def target_orders(
         pos = strategy.positions(bars)
         if len(pos) == 0:
             continue
-        order = _order_for(symbol, int(pos.iloc[-1]), symbol in held, notional_usd, held_values)
+        order = _order_for(symbol, pos.iloc[-1], symbol in held, notional_usd, held_values)
         if order is not None:
             orders.append(order)
     return orders
@@ -63,7 +69,7 @@ def orders_from_positions(
     for symbol, pos in pos_by_symbol.items():
         if len(pos) == 0:
             continue
-        order = _order_for(symbol, int(pos.iloc[-1]), symbol in held, notional_usd, held_values)
+        order = _order_for(symbol, pos.iloc[-1], symbol in held, notional_usd, held_values)
         if order is not None:
             orders.append(order)
     return orders
