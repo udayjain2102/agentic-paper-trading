@@ -1,9 +1,8 @@
 """Forward paper-trading tick: one call per trading day, P&L that accumulates.
 
-The paper runner (paper_run.py) has no P&L, so it gives no *forward* track
-record. This does: each weekday after close it computes the configured
-strategy's net return for the newly-realized day and appends it to a single growing record under journal/forward/<eval_id>/, in the
-same format evaluate.py / the dashboard already read.
+The forward record tracks the strategy independently of the simulated account.
+Each tick appends newly realized days to journal/forward/<eval_id>/, in the
+same format evaluate.py and the dashboard read.
 
 Anchored at first run so the curve reflects the go-forward period, not backfilled
 history. Reuses backtest.net_returns (the exact math
@@ -17,16 +16,25 @@ Usage (cache must already be refreshed for today -- see rhagent.refresh):
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
+import math
+import os
+import re
+import shutil
 import sys
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pandas as pd
 
 from .backtest import net_returns
+from .bar_lock import dated_frame
 from .config import load
 from .data import get_bars
+from .evidence import atomic_output, csv_source, directory_writer, parse_json, read_json
 
 _LEGACY = "legacy"
 
@@ -75,8 +83,55 @@ MAX_NEW_DATES_PER_TICK = 5
 _DRIFT_TOL = 1e-9
 
 
+def finish_pending(record: Path, directory: int) -> None:
+    """Finish a committed batch, including after interruption between renames."""
+    pending = record / ".pending"
+    if pending.is_symlink() or (pending.exists() and not pending.is_dir()):
+        raise ValueError("unsafe pending forward update")
+    if not pending.exists():
+        return
+    files = sorted(pending.iterdir(), key=lambda p: (p.name == "run.json", p.name))
+    if ((files and files[-1].name != "run.json")
+            or any(p.is_symlink() or not p.is_file() or not re.fullmatch(
+                r"run\.json|returns\.csv|decisions\.jsonl|pos_[A-Z][A-Z0-9.-]{0,14}\.csv", p.name)
+                   for p in files)):
+        raise ValueError("invalid pending forward update")
+    for path in files:
+        os.replace(path, record / path.name)
+    os.fsync(directory)
+    pending.rmdir()
+    os.fsync(directory)
+
+
+@contextmanager
+def _record_update(record: Path):
+    with directory_writer(record) as directory:
+        finish_pending(record, directory)
+        with TemporaryDirectory(dir=record, prefix=".stage-") as stage:
+            yield Path(stage)
+            os.replace(stage, record / ".pending")
+            os.fsync(directory)
+            finish_pending(record, directory)
+
+
+def _frozen_positions(path: Path, calendar: pd.DatetimeIndex, established: bool) -> pd.DataFrame:
+    # On legacy records the status column can be absent, or blank on the
+    # seeded prefix. A modern file losing the column must not become legacy.
+    fields = ["pos", "status"]
+    if not established and "status" not in pd.read_csv(csv_source(path), nrows=0).columns:
+        fields = ["pos"]
+    prev = dated_frame(path, fields)
+    if not established:
+        prev["status"] = prev["status"].fillna(_LEGACY) if "status" in prev else _LEGACY
+    if prev.empty or not prev["status"].isin(["ok", "failed", _LEGACY]).all():
+        raise ValueError(f"{path.name}: invalid frozen positions")
+    if not prev.index.isin(calendar).all():
+        raise ValueError(f"{path.name}: prices no longer cover frozen positions")
+    return prev
+
+
 def _agent_positions(eval_dir: Path, bars: dict[str, pd.DataFrame],
-                     agent) -> tuple[dict[str, pd.Series], set]:
+                     agent, *, writes: Path | None = None) -> tuple[dict[str, pd.Series], set]:
     """Target-position series per symbol, plus the dates to exclude from returns.
 
     One model call per symbol per uncached bar (agent.decide_all), run
@@ -112,13 +167,13 @@ def _agent_positions(eval_dir: Path, bars: dict[str, pd.DataFrame],
     syms = list(bars)
     decided: dict[str, dict] = {}
     stat: dict[str, dict] = {}
+    established = (eval_dir / "run.json").exists()
     for s in syms:
         cache = eval_dir / f"pos_{s}.csv"
-        if cache.exists():
-            prev = pd.read_csv(cache, parse_dates=["date"]).set_index("date")
+        if established or cache.exists() or cache.is_symlink():
+            prev = _frozen_positions(cache, bars[s].index, established)
             decided[s] = dict(prev["pos"])
-            stat[s] = dict(prev["status"]) if "status" in prev else \
-                {ts: _LEGACY for ts in prev.index}
+            stat[s] = dict(prev["status"])
             # GATE: the price cache reaches far deeper than the pos file does.
             # Bar dates STRICTLY BEFORE the file's first date predate the
             # forward record -- seed them legacy (pos 0.0, never retried),
@@ -139,6 +194,23 @@ def _agent_positions(eval_dir: Path, bars: dict[str, pd.DataFrame],
             # new. Seeded bars are legacy, not "ok" -- nobody decided them.
             decided[s] = {ts: 0.0 for ts in bars[s].index[:-1]}
             stat[s] = {ts: _LEGACY for ts in bars[s].index[:-1]}
+
+    if established:
+        # A truncated position file looks like undecided backlog. Never
+        # re-decide a row that the append-only history says was frozen.
+        latest = _latest_decisions(eval_dir)
+        for (day, s), row in latest.items():
+            ts = pd.Timestamp(day)
+            if (s not in decided or decided[s].get(ts) != row["target"]
+                    or stat[s].get(ts) != row.get("status", _LEGACY)):
+                raise ValueError("decisions.jsonl disagrees with frozen positions")
+        # Custom records can start with manually seeded positions. The two
+        # published records have a log entry for every non-legacy decision.
+        if eval_dir.name in {"agent", "agent_ctx"} and (
+            sum(v != _LEGACY for statuses in stat.values() for v in statuses.values())
+            != sum("status" in row for row in latest.values())
+        ):
+            raise ValueError("decisions.jsonl missing frozen decisions")
 
     # Un-freeze the newest RETRY_BOUND failed dates (across the whole
     # universe) so this tick's todo-selection below picks them back up.
@@ -202,6 +274,9 @@ def _agent_positions(eval_dir: Path, bars: dict[str, pd.DataFrame],
                 d = ds[s]
                 decided[s][ts] = d.target
                 stat[s][ts] = getattr(d, "status", "ok")
+                if (type(d.target) not in (int, float) or d.target not in (-1, 0, 1)
+                        or stat[s][ts] not in ("ok", "failed")):
+                    raise ValueError("Invalid agent decision")
                 new_rows.append({"date": str(ts.date()), "symbol": s,
                                  "target": d.target, "reason": d.reason,
                                  "status": stat[s][ts]})
@@ -220,8 +295,9 @@ def _agent_positions(eval_dir: Path, bars: dict[str, pd.DataFrame],
         # net_returns fillna(0)s the missing position, so the day after a skip
         # would otherwise bake in a turnover the eventual decision invalidates.
         pending[s] = set(pos.index[pos.isna()]) | set(st.index[st == "failed"])
-        pd.DataFrame({"pos": pos, "status": st}).rename_axis("date") \
-            .dropna(subset=["pos"]).to_csv(eval_dir / f"pos_{s}.csv")
+        with atomic_output((writes or eval_dir) / f"pos_{s}.csv") as tmp:
+            pd.DataFrame({"pos": pos, "status": st}).rename_axis("date") \
+                .dropna(subset=["pos"]).to_csv(tmp)
         out[s] = pos
         excluded |= set(st.index[st != "ok"])
     # SUCCESSOR RULE: net[T] is a function of pos[T-1] as well as pos[T] --
@@ -254,11 +330,11 @@ def _agent_positions(eval_dir: Path, bars: dict[str, pd.DataFrame],
     # filter to status == "ok" rather than counting a failed tick as a real
     # flat decision. Rows written before this field existed have no "status"
     # key -- readers should treat a missing key as unknown/legacy, not "ok".
-    _append_decisions(eval_dir, new_rows)
+    _append_decisions(eval_dir, new_rows, writes=writes)
     return out, excluded
 
 
-def _append_decisions(eval_dir: Path, rows: list[dict]) -> None:
+def _append_decisions(eval_dir: Path, rows: list[dict], *, writes: Path | None = None) -> None:
     if not rows:
         return
     ok_rows = [r for r in rows if r.get("status", "ok") == "ok"]
@@ -269,9 +345,13 @@ def _append_decisions(eval_dir: Path, rows: list[dict]) -> None:
         print(f"!! all {len(ok_rows)} genuine decisions this tick are flat "
               f"(target=0.0) -- check for a config artifact (e.g. allow_short) "
               f"suppressing non-flat decisions", file=sys.stderr)
-    with (eval_dir / "decisions.jsonl").open("a") as f:
-        for r in rows:
-            f.write(json.dumps(r) + "\n")
+    log = eval_dir / "decisions.jsonl"
+    with atomic_output((writes or eval_dir) / log.name) as tmp:
+        if log.exists():
+            shutil.copyfile(log, tmp)
+        with tmp.open("a") as f:
+            for row in rows:
+                f.write(json.dumps(row, allow_nan=False) + "\n")
 
 
 def _build_agent(cfg, *, market_context: bool = False, memory_text: str | None = None):
@@ -293,7 +373,8 @@ def _build_agent(cfg, *, market_context: bool = False, memory_text: str | None =
 
 
 def _positions(cfg, engine: str, bars: dict[str, pd.DataFrame],
-               eval_dir: Path, agent=None) -> tuple[dict[str, pd.Series], set]:
+               eval_dir: Path, agent=None, *, writes: Path | None = None
+               ) -> tuple[dict[str, pd.Series], set]:
     """Per-symbol target-position series for the chosen engine, plus the dates
     to exclude from the return series (agent-only; rule-based engines never
     fail to decide, so their exclusion set is empty)."""
@@ -301,7 +382,7 @@ def _positions(cfg, engine: str, bars: dict[str, pd.DataFrame],
         if agent is None:
             agent = _build_agent(cfg)
         return _agent_positions(eval_dir, {s: bars[s] for s in cfg.strategy.universe},
-                                agent)
+                                agent, writes=writes)
     from .strategies import build
 
     strat = build(engine, cfg.strategy.params)
@@ -323,7 +404,8 @@ def _positions(cfg, engine: str, bars: dict[str, pd.DataFrame],
 
 
 def _net_series(cfg, engine: str, bars: dict[str, pd.DataFrame], cost_bps: float,
-                eval_dir: Path, agent=None, fill: str = "close") -> pd.Series:
+                eval_dir: Path, agent=None, fill: str = "close", *,
+                writes: Path | None = None) -> pd.Series:
     """Fully-realized daily net-return series for the chosen engine.
 
     net_returns records a day's return at its *entry* date, so a day is only
@@ -338,7 +420,7 @@ def _net_series(cfg, engine: str, bars: dict[str, pd.DataFrame], cost_bps: float
     the feed stops updating) freezes the whole record; upgrade by dropping dead
     names from the universe or switching to a coverage threshold.
     """
-    pos, excluded = _positions(cfg, engine, bars, eval_dir, agent)
+    pos, excluded = _positions(cfg, engine, bars, eval_dir, agent, writes=writes)
     legs = {s: net_returns(bars[s], pos[s], cost_bps, fill) for s in pos}
     df = pd.concat(legs, axis=1)
     full = df.notna().sum(axis=1) == len(df.columns)
@@ -373,31 +455,42 @@ def _report_drift(prev: pd.DataFrame, net: pd.Series) -> int:
     return n
 
 
-def tick(cfg, eval_dir: Path, cost_bps: float | None = None, *, engine: str | None = None,
-         fill: str | None = None, fetch=None, today=None, cache_dir="data",
-         agent=None) -> dict:
-    """Append newly-realized days to eval_dir/returns.csv. Returns the meta dict.
+def _prior_returns(eval_dir: Path, identity: dict) -> pd.DataFrame:
+    """Validate the previous record before calling a model or rewriting any input."""
+    metadata = eval_dir / "run.json"
+    returns = eval_dir / "returns.csv"
+    if not metadata.exists():
+        # Permit manual seeds pre-dating run.json only in custom directories.
+        # A missing identity on a published record is never a fresh anchor.
+        if (metadata.is_symlink() or (eval_dir / "trades.jsonl").exists()
+                or (eval_dir / "decisions.jsonl").exists()
+                or (eval_dir.name in {"mean_reversion", "mean_reversion_real", "agent", "agent_ctx"}
+                    and (returns.exists() or any(eval_dir.glob("pos_*.csv"))))):
+            raise ValueError("run.json: missing record identity")
+        if not returns.exists():
+            return pd.DataFrame(columns=["date", "net"])
+        return dated_frame(returns, ["net"]).reset_index()
+    run = read_json(metadata)
+    if not isinstance(run, dict):
+        raise ValueError("run.json: invalid record identity")
+    for key, value in identity.items():
+        if (run.get(key) != value or (key == "market_context" and run[key] is not value)
+                or (key == "cost_bps" and type(run[key]) not in (int, float))):
+            raise ValueError(f"run.json: mismatched {key}")
+    prev = dated_frame(returns, ["net"])
+    for key, idx in (("start", 0), ("end", -1)):
+        raw = run.get(key)
+        if not prev.empty and isinstance(raw, str):
+            if (raw[:10] == prev.index[idx].date().isoformat()
+                    and pd.to_datetime(raw, format="ISO8601", errors="coerce") == prev.index[idx]):
+                continue
+        elif prev.empty and raw == "":
+            continue
+        raise ValueError(f"run.json: inconsistent {key} of returns.csv")
+    return prev.reset_index()
 
-    cost_bps/fill default to cfg.strategy's fields (an explicit argument, e.g.
-    from --cost-bps/--fill-mode, wins). getattr fallbacks (1.0/"close") keep
-    lightweight test configs -- a bare SimpleNamespace with no cost_bps/fill_mode
-    -- working unchanged.
-    """
-    eval_dir.mkdir(parents=True, exist_ok=True)
-    engine = engine or cfg.strategy.name
-    if cost_bps is None:
-        cost_bps = getattr(cfg.strategy, "cost_bps", 1.0)
-    if fill is None:
-        fill = getattr(cfg.strategy, "fill_mode", "close")
-    today = today or date.today()
-    start = (today - timedelta(days=400)).isoformat()
-    bars = get_bars(cfg.strategy.universe, start, today.isoformat(), fetch=fetch,
-                    cache_dir=cache_dir)
-    net = _net_series(cfg, engine, bars, cost_bps, eval_dir, agent, fill)
 
-    ret_path = eval_dir / "returns.csv"
-    prev = (pd.read_csv(ret_path, parse_dates=["date"]) if ret_path.exists()
-            else pd.DataFrame(columns=["date", "net"]))
+def _extend_returns(prev: pd.DataFrame, net: pd.Series) -> pd.DataFrame:
     if len(prev):
         # Newer than everything recorded, PLUS interior gaps -- dates inside the
         # recorded range that aren't in prev. A date excluded for a failed
@@ -420,9 +513,63 @@ def tick(cfg, eval_dir: Path, cost_bps: float | None = None, *, engine: str | No
         new = net.tail(1)
 
     rows = pd.DataFrame({"date": new.index, "net": new.values})
-    combined = pd.concat([prev, rows], ignore_index=True).drop_duplicates("date")
+    combined = pd.concat([prev, rows], ignore_index=True)
     combined = combined.sort_values("date")
-    combined.to_csv(ret_path, index=False)
+    return combined
+
+
+def tick(cfg, eval_dir: Path, cost_bps: float | None = None, *, engine: str | None = None,
+         fill: str | None = None, fetch=None, today=None, cache_dir="data",
+         agent=None) -> dict:
+    """Append newly-realized days to eval_dir/returns.csv. Returns the meta dict.
+
+    cost_bps/fill default to cfg.strategy's fields (an explicit argument, e.g.
+    from --cost-bps/--fill-mode, wins). getattr fallbacks (1.0/"close") keep
+    lightweight test configs -- a bare SimpleNamespace with no cost_bps/fill_mode
+    -- working unchanged.
+    """
+    eval_dir.mkdir(parents=True, exist_ok=True)
+    engine = engine or cfg.strategy.name
+    if cost_bps is None:
+        cost_bps = getattr(cfg.strategy, "cost_bps", 1.0)
+    if fill is None:
+        fill = getattr(cfg.strategy, "fill_mode", "close")
+    symbols = list(cfg.strategy.universe)
+    if (not symbols or not all(isinstance(s, str) and re.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}", s)
+                               for s in symbols) or len(symbols) != len(set(symbols))):
+        raise ValueError("Invalid forward universe")
+    if (type(cost_bps) not in (int, float) or not math.isfinite(cost_bps) or cost_bps < 0
+            or fill not in ("close", "next_open")):
+        raise ValueError("Invalid forward cost or fill mode")
+    identity = {"run_id": eval_dir.name, "engine": engine, "symbols": symbols,
+                "cost_bps": cost_bps, "fill_mode": fill}
+    if engine == "agent":
+        identity["market_context"] = bool(getattr(agent, "market_context", False))
+    with _record_update(eval_dir) as writes:
+        prev = _prior_returns(eval_dir, identity)
+        today = today or date.today()
+        start = (today - timedelta(days=400)).isoformat()
+        bars = get_bars(symbols, start, today.isoformat(), fetch=fetch, cache_dir=cache_dir)
+        for symbol in symbols:
+            frame = bars[symbol]
+            if (frame.empty or not frame.index.is_monotonic_increasing or not frame.index.is_unique
+                    or not prev["date"].isin(frame.index[:-1]).all()):
+                raise ValueError(f"{symbol}: invalid or contracted price calendar")
+            for column in (("open", "close") if fill == "next_open" else ("close",)):
+                if column not in frame or not frame[column].map(lambda x: math.isfinite(x) and x > 0).all():
+                    raise ValueError(f"{symbol}: missing or invalid {column} prices")
+
+        net = _net_series(cfg, engine, bars, cost_bps, eval_dir, agent, fill, writes=writes)
+        if not net.map(math.isfinite).all():
+            raise ValueError("non-finite forward returns")
+        combined = _extend_returns(prev, net)
+        with atomic_output(writes / "returns.csv") as returns:
+            combined.to_csv(returns, index=False)
+        meta = {**identity, "notional": 10_000.0,
+                "start": str(combined["date"].iloc[0]) if len(combined) else "",
+                "end": str(combined["date"].iloc[-1]) if len(combined) else ""}
+        with atomic_output(writes / "run.json") as metadata:
+            metadata.write_text(json.dumps(meta, indent=2, sort_keys=True, allow_nan=False))
 
     # AFTER the write, and swallowed: a recorded day should stay reproducible
     # from the positions and prices it came from, but this is a report line and
@@ -436,19 +583,8 @@ def tick(cfg, eval_dir: Path, cost_bps: float | None = None, *, engine: str | No
     except Exception as e:  # noqa: BLE001 -- reporting must not break the tick
         print(f"!! drift check failed (non-fatal): {e}", file=sys.stderr)
 
-    meta = {
-        "run_id": eval_dir.name,
-        "engine": engine,
-        "symbols": list(cfg.strategy.universe),
-        "cost_bps": cost_bps,
-        "fill_mode": fill,
-        "notional": 10_000.0,
-        "start": str(combined["date"].iloc[0]) if len(combined) else "",
-        "end": str(combined["date"].iloc[-1]) if len(combined) else "",
-    }
-    (eval_dir / "run.json").write_text(json.dumps(meta, indent=2, sort_keys=True))
     (eval_dir / "trades.jsonl").touch()  # evaluate.load_run expects the file
-    return {"meta": meta, "appended": len(rows), "total_days": len(combined)}
+    return {"meta": meta, "appended": len(combined) - len(prev), "total_days": len(combined)}
 
 
 def tick_and_reflect(cfg, eval_dir: Path, cost_bps: float | None = None, *,
@@ -500,7 +636,7 @@ def tick_and_reflect(cfg, eval_dir: Path, cost_bps: float | None = None, *,
         except Exception as e:
             print(f"!! reflection failed (non-fatal): {e}", file=sys.stderr)
 
-    meta = res["meta"]
+    meta = dict(res["meta"])
     # What the engine actually held, not what was merely read off disk. With
     # use_lessons false (config.yaml explains why) the lessons string is empty,
     # and an injected agent never saw memory_path at all -- reporting the file's
@@ -508,7 +644,13 @@ def tick_and_reflect(cfg, eval_dir: Path, cost_bps: float | None = None, *,
     meta["memory_chars"] = len(getattr(agent, "lessons", ""))
     meta["reflected"] = reflected
     meta["market_context"] = ctx
-    (eval_dir / "run.json").write_text(json.dumps(meta, indent=2, sort_keys=True))
+    with directory_writer(eval_dir):
+        path = eval_dir / "run.json"
+        if (eval_dir / ".pending").exists() or read_json(path) != res["meta"]:
+            raise ValueError("forward record changed during reflection")
+        with atomic_output(path) as tmp:
+            tmp.write_text(json.dumps(meta, indent=2, sort_keys=True, allow_nan=False))
+        res["meta"] = meta
     return res
 
 
@@ -570,14 +712,27 @@ def _latest_decisions(eval_dir: Path) -> dict[tuple[str, str], dict]:
     """Latest decisions.jsonl row per (date, symbol) -- see the append-only /
     retry note on _report_decision_quality. Empty dict if there's no log yet."""
     log = eval_dir / "decisions.jsonl"
+    if log.is_symlink() or (log.exists() and not log.is_file()):
+        raise ValueError("unsafe decisions.jsonl")
     if not log.exists():
         return {}
     latest: dict[tuple[str, str], dict] = {}
-    for line in log.read_text().splitlines():
-        if not line.strip():
-            continue
-        r = json.loads(line)
-        latest[(r["date"], r["symbol"])] = r
+    text = log.read_text()
+    if text and not text.endswith("\n"):
+        raise ValueError("truncated decisions.jsonl")
+    for line in text.splitlines():
+        r = parse_json(line, parse_float=Decimal)
+        if (not isinstance(r, dict) or not isinstance(r.get("date"), str)
+                or date.fromisoformat(r["date"]).isoformat() != r["date"]
+                or not isinstance(r.get("symbol"), str)
+                or type(r.get("target")) not in (int, Decimal) or r["target"] not in (-1, 0, 1)
+                or ("status" in r and r["status"] not in ("ok", "failed"))):
+            raise ValueError("invalid decisions.jsonl row")
+        key = r["date"], r["symbol"]
+        if key in latest and latest[key].get("status") != "failed":
+            raise ValueError("decisions.jsonl replaces a frozen decision")
+        r["target"] = float(r["target"])
+        latest[key] = r
     return latest
 
 
@@ -621,9 +776,9 @@ def _report_record_consistency(eval_dir: Path) -> None:
                     problems.append(f"{key}: pos_{sym}.csv has status={csv_status} "
                                      f"but decisions.jsonl has no row")
                 continue
-            if dec.get("status", "ok") != csv_status:
+            if dec.get("status", _LEGACY) != csv_status:
                 problems.append(f"{key}: status differs -- decisions.jsonl="
-                                 f"{dec.get('status', 'ok')} pos_{sym}.csv={csv_status}")
+                                 f"{dec.get('status', _LEGACY)} pos_{sym}.csv={csv_status}")
             elif dec["target"] != row["pos"]:
                 problems.append(f"{key}: target/pos differ -- decisions.jsonl="
                                  f"{dec['target']} pos_{sym}.csv={row['pos']}")
@@ -663,25 +818,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.market_context and engine != "agent":
         p.error("--market-context requires --engine agent")
     eval_dir = Path(args.out_dir) / (args.eval_id or engine)
+    if args.report and (eval_dir / ".pending").exists():
+        print("Forward update pending. Complete the interrupted tick first.", file=sys.stderr)
+        return 1
     if not args.report:
         agent = (_build_agent(cfg, market_context=True)
                  if engine == "agent" and args.market_context else None)
         res = tick_and_reflect(cfg, eval_dir, args.cost_bps, engine=engine,
                                fill=args.fill_mode, agent=agent)
         print(f"tick: appended {res['appended']} day(s), {res['total_days']} total")
-    # The tick above already wrote run.json/trades.jsonl/returns.csv to disk --
-    # _report only prints a summary of what's already persisted. A bug in this
-    # cosmetic print path must never turn into a nonzero exit: paper_cron.sh
-    # runs this call unguarded (set -euo pipefail) and only pushes the
-    # refreshed state to the paper-state branch at the very end of the script,
-    # so a crash here would silently drop a whole day of forward record even
-    # though the tick itself succeeded (see GH Actions run 30246319323).
+    # A formatting failure must not invalidate an already persisted tick.
     try:
         _report(eval_dir)
     except Exception as e:
         print(f"!! report failed (non-fatal, tick already persisted): {e}", file=sys.stderr)
-    # Non-zero AFTER everything is on disk: paper_cron.sh guards this call with
-    # tick_failed, so state still persists and the workflow's alert issue opens.
+    # The collector preserves the failed decisions for bounded retries.
     if engine == "agent" and not args.report and _agent_outage(eval_dir):
         print(f"!! agent outage: every decision on the newest bar failed "
               f"({eval_dir.name}) -- check the model/key", file=sys.stderr)

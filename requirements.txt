@@ -3,11 +3,13 @@ openai>=1.0
 PyYAML>=6.0
 python-dotenv>=1.0
 # MCP client for the Robinhood read tools (streamable HTTP transport).
-mcp>=1.2
+mcp>=2.3,<3
 
 # Backtesting: strategies + engine work on price DataFrames.
 pandas>=2.0
 numpy>=1.26
+# Offline US equity holidays and early closes for time-sensitive checks.
+exchange-calendars==4.13.4
 # Fallback price source (no API key) when the RH MCP is throttled/unavailable.
 yfinance>=0.2.30
 

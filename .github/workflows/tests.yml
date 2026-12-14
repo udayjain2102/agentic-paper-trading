@@ -4,20 +4,29 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   pytest:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.12.13"
           cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            constraints-paper.txt
 
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt -c constraints-paper.txt
 
       - name: run tests
         env:
           PYTHONPATH: src
+          PYTHON_DOTENV_DISABLED: "1"
         run: python -m pytest -q

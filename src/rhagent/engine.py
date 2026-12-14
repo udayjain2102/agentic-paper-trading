@@ -14,10 +14,12 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Callable, Protocol
 
 import pandas as pd
 
+from .evidence import parse_json
 from .strategies.base import Strategy
 
 
@@ -270,15 +272,24 @@ class AgentEngine:
         )
 
     def _extract(self, raw: str) -> dict:
-        # findall + last match, not a single greedy search: a reasoning model's
-        # chain-of-thought can echo the prompt's own example braces before the
-        # real answer, and a first-{-to-last-} greedy span would swallow the
-        # prose between them and fail json.loads.
-        matches = re.findall(r"\{[^{}]*\}", raw, re.DOTALL)
-        if not matches:
+        # A reasoning model sometimes echoes the prompt's example. Ignore
+        # that exact placeholder, but never choose between actual verdicts.
+        if not isinstance(raw, str):
+            raise ValueError("expected a text decision")
+        example = re.match(
+            r'^[^{]*\{\s*"target"\s*:\s*-1\s*\|\s*0\s*\|\s*1\s*,'
+            r'\s*"reason"\s*:\s*"[^"]*"\s*\}', raw)
+        if example:
+            raw = raw[example.end():]
+        start, end = raw.find("{"), raw.rfind("}")
+        if start < 0 or end < start:
             raise ValueError(f"no JSON object in model reply: {raw[:120]!r}")
+        if raw[:start].rstrip().endswith("[") or raw[end + 1:].lstrip().startswith("]"):
+            raise ValueError("expected one JSON decision object")
+        decision = raw[start:end + 1]
         try:
-            return json.loads(matches[-1])
+            # Preserve fractions too close to an integer for binary floats.
+            obj = parse_json(decision, parse_float=Decimal)
         except json.JSONDecodeError:
             # nemotron-3.5-super-vl drops the reason's opening quote in 5-9% of
             # replies -- {"target": -1, "reason": Negative 5d momentum ..."} --
@@ -286,16 +297,20 @@ class AgentEngine:
             # unambiguous, and one such reply excludes the whole 65-name day,
             # so read it. Anything that isn't exactly this shape still raises.
             m = re.fullmatch(
-                r'\{\s*"target"\s*:\s*(-?[01])\s*,\s*"reason"\s*:\s*"?(.*?)"?\s*\}',
-                matches[-1], re.DOTALL)
+                r'\{\s*"target"\s*:\s*(-?[01])\s*,\s*"reason"\s*:\s*'
+                r'([^"{}\[\]:\r\n]+?)"?\s*\}', decision)
             if not m:
                 raise
-            return {"target": int(m.group(1)), "reason": m.group(2)}
+            obj = {"target": int(m.group(1)), "reason": m.group(2)}
+        if (set(obj) != {"target", "reason"} or not isinstance(obj["reason"], str)
+                or not obj["reason"].strip()):
+            raise ValueError("expected a target and a nonempty reason")
+        return obj
 
     def _target(self, raw_target) -> float:
-        target = float(int(raw_target))
-        if target not in (-1.0, 0.0, 1.0):
-            raise ValueError("target out of range")
+        if type(raw_target) not in (int, float, Decimal) or raw_target not in (-1, 0, 1):
+            raise ValueError("target must be exactly -1, 0 or 1")
+        target = float(raw_target)
         if not self.allow_short and target == -1.0:
             target = 0.0
         return target
@@ -314,7 +329,7 @@ class AgentEngine:
             obj = self._extract(self.complete(
                 self._prompt(symbol, history, current_pos, context)))
             target = self._target(obj["target"])
-            reason = str(obj.get("reason", ""))
+            reason = obj["reason"]
         except Exception as e:
             status = "failed"
             target = float(current_pos)

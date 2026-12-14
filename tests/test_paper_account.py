@@ -1,4 +1,9 @@
+import json
+import os
+from copy import deepcopy
 from datetime import date
+
+import pytest
 
 from rhagent.paper_account import AccountState, DEFAULT_STARTING_CASH_USD
 
@@ -61,6 +66,7 @@ def test_missing_quote_skips_symbol_instead_of_pricing_at_zero(tmp_path):
     s = AccountState.load(tmp_path / "account.json")
     s.apply_fill("AAPL", "buy", 250.0, price=100.0)
     account = s.to_guardrail_account(prices={})  # no quote for AAPL
+    assert account.positions == frozenset({"AAPL"})
     assert account.position_values == {}
     assert account.total_position_value_usd == 0.0
 
@@ -119,3 +125,74 @@ def test_daily_loss_kill_switch_fires_and_stays_fired_for_the_rest_of_the_day(tm
     account2 = s.to_guardrail_account(prices={})
     halted2, _ = check_halted(account2, limits, halt_file_present=False)
     assert halted2 is True
+
+
+@pytest.mark.parametrize("price", [0, -1, float("inf"), float("nan"), True, None])
+def test_unusable_marks_leave_ownership_visible_and_no_price(price):
+    state = AccountState.initial()
+    state.apply_fill("AAA", "buy", 100, 50)
+    account = state.to_guardrail_account({"AAA": price})
+    assert account.positions == frozenset({"AAA"}) and account.position_values == {}
+
+
+@pytest.mark.parametrize("symbol,side,amount,price", [
+    ("AAA", "sell", 99, 100), ("AAA", "sell", 101, 100), ("BBB", "sell", 100, 100),
+    ("AAA", "sell", 100, 0), ("AAA", "sell", float("inf"), float("inf")),
+    ("BBB", "buy", 0, 100), ("BBB", "buy", -1, 100), ("BBB", "buy", float("nan"), 100),
+    ("BBB", "buy", 100, float("inf")), ("BBB", "buy", 100, True),
+    ("BBB", "buy", 100, 1e-320), ("BBB", "buy", 4901, 100),
+])
+def test_invalid_or_non_whole_paper_fills_do_not_mutate_the_account(symbol, side, amount, price):
+    state = AccountState.initial()
+    state.apply_fill("AAA", "buy", 100, 100)
+    before = deepcopy(state)
+    with pytest.raises(ValueError):
+        state.apply_fill(symbol, side, amount, price)
+    assert state == before
+
+
+@pytest.mark.parametrize("field,bad", [
+    ("cash_usd", -0.01), ("cash_usd", True), ("realized_pnl_today_usd", float("nan")),
+    ("date", "yesterday"), ("positions", {"AAA": {"shares": 0, "cost_basis_usd": 10}}),
+    ("positions", {"AAA": {"shares": 1, "cost_basis_usd": float("inf")}}),
+])
+def test_invalid_persisted_account_is_not_used(tmp_path, field, bad):
+    path = tmp_path / "account.json"
+    AccountState.initial().save(path)
+    data = json.loads(path.read_text())
+    data[field] = bad
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        AccountState.load(path)
+
+
+@pytest.mark.parametrize("field", ["session_fills", "session_rejections", "last_event_id"])
+def test_missing_session_fields_cannot_downgrade_a_modern_account(tmp_path, field):
+    path = tmp_path / "account.json"
+    AccountState.initial().save(path)
+    data = json.loads(path.read_text())
+    del data[field]
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="structure"):
+        AccountState.load(path)
+
+
+def test_invalid_state_and_failed_replace_leave_previous_account_intact(tmp_path, monkeypatch):
+    path = tmp_path / "account.json"
+    state = AccountState.initial()
+    state.save(path)
+    original = path.read_bytes()
+    state.cash_usd = float("inf")
+    with pytest.raises(ValueError):
+        state.save(path)
+    assert path.read_bytes() == original
+    state.cash_usd = 700
+
+    def fail_replace(*args):
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    with pytest.raises(OSError, match="replace failed"):
+        state.save(path)
+    assert path.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [path]

@@ -2,16 +2,20 @@
 
 Cache-first: if ``<cache_dir>/<SYMBOL>.csv`` exists it is read; otherwise bars are
 fetched, normalized, and written. This keeps backtests reproducible and offline,
-and confines the live-MCP shape to ``mcp_fetch`` (a thin integration point, like
-``McpBroker``). Tests inject a fake ``fetch`` or pre-seed the cache.
+and confines the read-only historicals payload to ``mcp_fetch``. Tests inject
+a fake ``fetch`` or pre-seed the cache.
 """
 
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
+
+from .bar_lock import dated_frame
+from .evidence import atomic_output
 
 _COLUMNS = ["open", "high", "low", "close", "volume"]
 
@@ -28,10 +32,11 @@ def rows_to_df(rows: list[dict]) -> pd.DataFrame:
 
 
 def _read_csv(path: Path) -> pd.DataFrame:
-    df = pd.read_csv(path, parse_dates=["date"]).set_index("date").sort_index()
-    df.index.name = "date"
+    df = dated_frame(path, None)
     for col in _COLUMNS:
         if col in df.columns:
+            if df[col].dtype.kind == "b":
+                raise ValueError(f"{path.name}: boolean {col}")
             df[col] = df[col].astype(float)
     return df
 
@@ -45,7 +50,7 @@ def get_bars(symbols, start, end, *, fetch=None, cache_dir="data") -> dict[str, 
     missing = []
     for s in symbols:
         path = cache_dir / f"{s}.csv"
-        if path.exists():
+        if path.exists() or path.is_symlink():
             out[s] = _read_csv(path)
         else:
             missing.append(s)
@@ -53,8 +58,11 @@ def get_bars(symbols, start, end, *, fetch=None, cache_dir="data") -> dict[str, 
     if missing:
         fetched = fetch(missing, start, end)
         for s, rows in fetched.items():
+            if s not in missing:
+                continue
             df = rows_to_df(rows)
-            df.to_csv(cache_dir / f"{s}.csv")
+            with atomic_output(cache_dir / f"{s}.csv") as output:
+                df.to_csv(output)
             out[s] = df
     return out
 
@@ -146,22 +154,7 @@ def mcp_fetch(symbols, start, end) -> dict[str, list[dict]]:
 
     cfg = load()
     with mcp_session(cfg.mcp_url, cfg.mcp_token) as session:
-        import anyio
-
-        result = anyio.from_thread.run(
-            session.call_tool,
-            "get_equity_historicals",
-            {
-                "symbols": list(symbols),
-                "start_time": f"{start}T00:00:00Z",
-                "end_time": f"{end}T00:00:00Z",
-                "interval": "day",
-                "adjustment_type": "split",
-            },
-        )
-    from .broker import _structured
-
-    data = _structured(result)
+        data = session.historicals(symbols, start, end)
     return _normalize(data, symbols)
 
 
@@ -185,9 +178,13 @@ def _normalize(data: dict, symbols) -> dict[str, list[dict]]:
         if sym not in out:
             continue
         for bar in entry.get("bars", []) or []:
+            if any(isinstance(bar[k], bool) for k in
+                   ("open_price", "high_price", "low_price", "close_price", "volume")):
+                raise ValueError("Boolean market data")
+            start = datetime.fromisoformat(bar["begins_at"].replace("Z", "+00:00"))
             out[sym].append(
                 {
-                    "date": bar["begins_at"][:10],
+                    "date": start.date().isoformat(),
                     "open": float(bar["open_price"]),
                     "high": float(bar["high_price"]),
                     "low": float(bar["low_price"]),

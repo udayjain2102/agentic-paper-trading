@@ -4,30 +4,26 @@ A US-equities strategy research system that paper-trades rule-based strategies
 and an LLM agent (Nemotron, via NVIDIA's OpenAI-compatible API) side by side,
 one day at a time against real prices, and scores the resulting track record.
 
-- **Runs itself:** a GitHub Actions cron (Mon-Fri) refreshes prices, ticks four
-  forward records, and publishes a dashboard.
-- **Honest numbers:** each record has an explicit cost and fill basis, scored
-  with Sharpe, drawdown, profit factor, bootstrap CIs and deflated Sharpe.
-- **Read-only by construction:** the scheduled path only ever uses `MockBroker`
-  and passes every tick through a guardrail funnel. No code path places a real
-  order (details in [Safety](#safety)).
+**Paper only.** The four forward records measure strategy returns. A separate
+simulated account tests order limits. The manual swing command previews orders.
+Real submission is disabled throughout. Passing a research criterion never
+authorizes an order.
 
 ## How it actually runs
 
-The scheduled path is a GitHub Actions cron (`.github/workflows/daily-paper-run.yml`,
-Mon-Fri) that runs `scripts/paper_cron.sh`: it refreshes the price cache
-(Yahoo's keyless chart API by default; the Robinhood MCP only if
-`ROBINHOOD_MCP_URL`/`ROBINHOOD_MCP_TOKEN` secrets are set), ticks four forward
-paper-trade records (`rhagent.forward`), runs `rhagent.paper_run` through the
-guardrail funnel (dry-run, `MockBroker` only), and renders the dashboard.
-Nothing here places a real order — there is no code path that can.
+The weekday [workflow](.github/workflows/daily-paper-run.yml) tests the code,
+restores an isolated copy of `paper-state` and refreshes prices. It requires
+coverage through the latest settled exchange session before running the
+forward records and the simulated account. It saves the state revision before
+capturing any due verdicts and rendering the public dashboard.
+See [operation and recovery](docs/paper-cron-setup.md).
 
 The four records exist on purpose, on different cost/fill bases:
 
 | Record | Cost | Fill | Why |
 |---|---|---|---|
 | `mean_reversion` | 1 bp | `close` | The original record, pinned to its seed basis so its curve has no discontinuity. Flattering fills. |
-| `mean_reversion_real` | 7 bp | `next_open` | **The honest go-forward number** — a cost and a fill you could actually get. |
+| `mean_reversion_real` | 7 bp | `next_open` | Frozen rule benchmark. The assumed fill and cost have not been verified at a broker. |
 | `agent` | config | config | The LLM engine, only when `NVIDIA_API_KEY` is set. |
 | `agent_ctx` | config | config | The same LLM with a two-line market block (SPY 1d/5d, breadth, momentum rank) in every prompt. Started 2026-09-04; see the bar below. |
 
@@ -35,7 +31,10 @@ The four records exist on purpose, on different cost/fill bases:
 
 | File | Role |
 |------|------|
-| `scripts/paper_cron.sh` | **The real scheduled entry point** — refresh, the four forward ticks above, guardrail-gated `paper_run` tick, state push. |
+| `scripts/paper_cron.sh` | Starts `scripts/paper_cron.py` to refresh, simulate and persist paper state. |
+| `scripts/checkpoint.py` | Captures the first eligible scheduled attempt and renders public aggregates from Git. |
+| `src/rhagent/verdict.py` | Shared scoring and presentation for the dashboard and `scripts/verdict.py`. |
+| `src/rhagent/checkpoints.py` | Verifies the evidence revision, report history and February stop confirmation. |
 | `src/rhagent/refresh.py` | Historical bars: Yahoo by default, RH MCP if secrets are set. Cached to `data/*.csv`. |
 | `src/rhagent/forward.py` | Ticks the four forward paper-trade records the scheduled run and dashboard read from. |
 | `src/rhagent/memory.py` | The agent's one-block lessons file and the post-tick reflection that rewrites it. |
@@ -45,68 +44,48 @@ The four records exist on purpose, on different cost/fill bases:
 | `src/rhagent/evaluate_robust.py` | Fold Sharpe, bootstrap Sharpe CI (the judgment command below), deflated Sharpe. |
 | `src/rhagent/overlay.py` | `apply_conviction` — the conviction gate on the forward path. |
 | `src/rhagent/strategies/` | The rule-based strategy: mean-reversion (the locked preset). |
-| `src/rhagent/guardrails.py` | Pure, exhaustively-tested safety checks, called on every `paper_run` tick (see Safety). |
+| `src/rhagent/guardrails.py` | Checks account and order limits for simulated orders. |
 | `src/rhagent/paper_run.py` | The guardrail-gated daily order tick: target positions → `strategy_runner` → `executor` → `MockBroker`, state in `paper_account`, audit in `journal`. |
-| `src/rhagent/broker.py` | `MockBroker` / `McpBroker` — `paper_run.py` only ever constructs `MockBroker`; `McpBroker` has no caller. |
-| `src/rhagent/mcp_session.py` | Connects to the Robinhood MCP (streamable HTTP). Used for data, not orders. |
-| `scripts/make_dashboard.py` | Renders the judged records, hypothesis pipeline, ledger and health to a static HTML page, deployed to Vercel by CI. `--private` adds the local-only Tickets tab. |
+| `src/rhagent/broker.py` | Broker interfaces, the simulator, and the provisional Robinhood adapter. |
+| `src/rhagent/mcp_session.py` | Restricts historical reads to the official endpoint. The schema check lists read tools only. |
+| `scripts/make_dashboard.py` | Renders the judged records, hypothesis pipeline, ledger and health to a static HTML page, deployed to Vercel by CI. `--private` adds local ticket and trade review. |
 | `scripts/golden_replay.py` | Replays the four judged records on a frozen bar set with a stub agent and writes their outputs for hashing (`tests/test_golden_replay.py`). |
 | `config.yaml` | Guardrail limits, model config, and the locked-in strategy preset. |
 
-Full detail — every module, flag and known weak point — is in
+More detail is in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Setup
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-cp .env.example .env   # then fill in NVIDIA_API_KEY (needed for the LLM agent path)
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt -c constraints-paper.txt
 ```
 
 ## How a strategy is graded
 
-The scorecard (win rate, avg win/loss, profit factor, Sharpe, max drawdown)
-and failure buckets (`rhagent.evaluate`), plus fold Sharpe, bootstrap CI and
-deflated Sharpe (`rhagent.evaluate_robust`), are the tools used to grade a
-record. They are **not** yet
-confirmed against the live forward paper-trade record: as of this writing
-that record (`origin/paper-state`) holds 10, 6, and 2 realized return-days
-across its three tracked strategies, and all three `trades.jsonl` files are
-0-1 bytes — zero trade records. The forward record is meant to be the thing
-that eventually earns a `LIVE=true` flip, but it does not yet have enough
-history to confirm or reject anything. The original trust-ladder proposal
-was the 2026-07-16 audit, now in git history only.
+The scheduled job uses Python 3.12.13. No credentials are required for the
+offline tests. The two model records require `NVIDIA_API_KEY` for new decisions.
 
-The offline IC/ICIR research pipeline (`factor/`, `search/`, `gate/`) was
-deleted on 2026-09-03: its one real-data verdict was `viable: 0`, nothing on
-the scheduled path imported it, and it had not run since July. The `model`,
-`agent_open` and `agent_v2` records, the batch replay harness
-(`papertrade.py`, `learn.py`) and the `momentum` strategy were retired later.
-All of it lives in git history.
+The frozen criteria below use `returns.csv`, the relevant price and position
+calendars, and the original configuration. Both readers use the same evaluator.
+Benchmark returns, backtests, the simulated account and the optional exit-gap
+correction are separate diagnostics. In particular, the frozen next-open
+calculation omits the overnight gap on exits. The original returns stay intact.
 
 ## The road to real money
 
-Trust is a ladder, and each rung is evidence, not code:
-
-1. **Forward record growing daily, unattended** — the system runs itself and
-   the numbers are honest. (This rung is met; the records are on `paper-state`.)
-2. **The record clears a bar defined in advance.** Months, not days, and the
-   bar written down *before* the data exists — e.g. "3+ months, positive net of
-   costs on the `mean_reversion_real` basis, max drawdown within the backtest's,
-   bootstrap CI lower bound above zero." At the current daily mean this takes
-   years, not weeks; that is the honest timeline.
-3. **The agent beats or matches the rule baseline** on the same cadence —
-   otherwise the honest conclusion is to fund the rule, not the agent.
-4. **Small real money behind the existing guardrail-gated order path**
-   (`paper_run.py`), with the `config.yaml` caps tightened further than their
-   defaults, and `MockBroker` swapped for a real one. See
-   [`docs/going-live.md`](docs/going-live.md) for the runbook.
+1. Preserve the paper record and its original scoring rules.
+2. Check the dated verdict against the evidence revision recorded with it.
+3. Compare the agent with the rule on shared days. If the rule fails, stop
+   the daily collection and record “no evidence of edge.”
+4. A passing candidate can go to the owner for review. Broker verification,
+   tracking of actual fills and the owner's separate approval are still
+   required. See [the outstanding checks](docs/going-live.md).
 
 ### The bar, written down (2026-09-03)
 
-Rung 2 requires the bar to exist before the data does. This is it. Judged on
-the first scheduled run on or after **2027-02-02**, against the records on
+Judge the rule and the control on the first scheduled run on or after **2027-02-02**, against the records on
 `origin/paper-state`, with no edits to the numbers below after this date.
 
 **`mean_reversion_real` passes only if all four hold:**
@@ -132,11 +111,11 @@ without a new bar written down first.
    `mean_reversion_real`'s.
 3. Fewer than 10% of candidate days excluded for failed decisions.
 
-If the rule passes and the agent fails, the rule is what gets rung 4 and the
-agent tick is removed from `scripts/paper_cron.sh`. If both pass, the agent
-gets rung 4 and the rule stays running as the control. If the agent passes
-and the rule fails, nothing goes live: 90 days of an LLM beating a strategy
-that itself shows no edge is not evidence of anything.
+If the rule passes and the agent fails, review the rule and retire the
+control agent. If both pass, review the agent and keep the rule as control.
+If the rule fails, neither qualifies. Once a February decision ends collection
+of a required record, [confirm the stop](docs/paper-cron-setup.md#after-february)
+and mark March **unavailable**. Never grade a shortened comparison.
 
 **`agent_ctx` (added 2026-09-03, judged on the first scheduled run on or
 after 2027-03-02) passes only if all four hold:**
@@ -162,48 +141,44 @@ third model through the retry rule, from the same lookahead-free prompt).
 The record is continuous but the decider is not. That is a caveat on the
 agent's result, not a reason to restart its clock.
 
-To judge, from a checkout of `paper-state`:
+Read the saved judgment from a full source checkout with fetched history.
+These commands leave local paper files in place.
 
 ```bash
-PYTHONPATH=src python -c "
-import pandas as pd
-from rhagent.evaluate_robust import bootstrap_sharpe_ci
-for r in ['mean_reversion_real', 'agent', 'agent_ctx']:
-    s = pd.read_csv(f'journal/forward/{r}/returns.csv', parse_dates=['date']).set_index('date')['net']
-    eq = (1 + s).cumprod()
-    print(r, 'days', len(s), 'cum %.2f%%' % ((eq.iloc[-1] - 1) * 100),
-          'maxdd %.2f%%' % ((eq / eq.cummax() - 1).min() * 100),
-          'sharpe CI', bootstrap_sharpe_ci(s))
-"
+git fetch origin main paper-state
+PYTHONPATH=src .venv/bin/python scripts/verdict.py --checkpoint-repo .
 ```
 
-For reference, on the day this was written `mean_reversion_real` had 31
-days, +0.90% cumulative, -0.43% max drawdown, and a bootstrap Sharpe CI
-lower bound below zero; the agent had 18 days at -1.56%. Neither would pass
-today. That is the point of writing it now.
-
-Longer reasoning behind this ladder: the 2026-07-16 audit (git history).
+`--state <directory>` selects local preview files. `--today YYYY-MM-DD`
+simulates a display date. Neither can create a verified result. A missing
+scheduled attempt stays pending. A completed first attempt without usable
+evidence blocks the affected judgment. Later backfills cannot replace it.
 
 ## Dashboard
 
-`scripts/make_dashboard.py` renders one self-contained HTML page (no external
-fetches). CI runs exactly
+[See the public preview and design references](docs/dashboard-options.md).
+Switch between net return and drawdown to compare performance with the
+three percent limit. Both views use the same starting capital as the verdict.
+
+Build a public page from the fetched Git history in an empty output directory.
 
 ```bash
-PYTHONPATH=src python scripts/make_dashboard.py --out site/index.html
+.venv/bin/python scripts/checkpoint.py --render site/index.html
 ```
 
-and deploys the result to a public URL. The **public build is an allowlist**:
-it contains only aggregates computed from `journal/forward/*/returns.csv` and
-`pos_*.csv`, `run.json`, the price cache (`--data-dir`, default `data/`),
-`bars.yaml` and `experiments/results.jsonl`. It never reads `agent_memory.md`,
-`decisions.jsonl`, `paper_orders.jsonl` or `paper_account.json`.
+The public builder reads verified reports, returns, positions, metadata, prices
+and public experiment summaries. It excludes account, order, decision and
+memory files. The workflow deploys only the generated HTML.
 
 ```bash
-# local only — adds the Tickets tab (decision tickets, order tickets,
+# Local only. Includes trade filters, decision and order tickets,
 # agent memory/lessons). Never wire --private into CI.
-PYTHONPATH=src python scripts/make_dashboard.py --private --out .tmp/private.html
+.venv/bin/python scripts/make_dashboard.py --private
 ```
+
+Private builds default to `state/private.html`, readable only by the owner.
+Keep custom `--out` files outside the public `site/` directory. Inside the
+repository the private path must be untracked and ignored by Git.
 
 What the Overview tab shows:
 
@@ -222,22 +197,17 @@ What the Overview tab shows:
 
 ## Safety
 
-The guardrail funnel described above (`check_halted` → `validate_order`)
-executes on every scheduled run, in code, not just in tests:
+The simulator checks cash, exposure, new positions, order count, realized
+loss and the local `HALT` file before each order. A sale can halt the remaining
+batch. Order counts and fill receipts survive restarts in the same session.
+Missing marks, conflicting receipts and incomplete decision inputs block
+the scheduled tick. A local `HALT` only affects the checkout where it exists.
 
-- Per-trade cap, total-deployed cap, max new positions/run, max orders/run —
-  defined in `config.yaml`, implemented in `guardrails.validate_order`.
-- Daily realized-loss kill switch and `HALT` file — implemented in
-  `guardrails.check_halted`, called from `paper_run.run()` on every tick.
-- US equities only — non-equity symbols are rejected.
-
-The property that keeps this repo from placing a real order today is not the
-guardrails — it's that `paper_run.py` hardcodes `MockBroker` unconditionally
-and `McpBroker` (the only broker that can reach Robinhood) has no caller
-anywhere in this repo. If you ever wire a live broker into `paper_run.py`,
-that hardcoding is the thing you'd be removing, and the guardrail funnel is
-already upstream of it — verify the caps end to end when you do. Do not
-assume the `LIVE` flag gates anything on this path; it does not (see above).
+The scheduled paper run always constructs `MockBroker`. The separate
+[manual swing command](docs/swing-live.md) defaults to a preview. Tests
+exercise its submission guards, fill reconciliation, and retry protection
+with a mock broker. Real submission is disabled pending verification of the
+Robinhood adapter.
 
 ## Tests
 
@@ -245,11 +215,10 @@ assume the `LIVE` flag gates anything on this path; it does not (see above).
 PYTHONPATH=src .venv/bin/python -m pytest -q
 ```
 
-The guardrails are covered exhaustively (every rejection path), and
-`tests/test_paper_run.py` is an end-to-end dry-run smoke test against the real
-`paper_run.run()` path: it asserts zero real orders are placed, rejected
-orders never reach the broker, the `HALT` file and daily-loss kill switch
-both stop execution, and positions persist across runs.
+The tests exercise the simulator, concurrent starts, interruptions, stale data,
+ambiguous order receipts and retry protection against mock brokers. Checkpoint
+and workflow tests use disposable local repositories.
+
 `tests/test_golden_replay.py` pins the four judged records: it replays them
 through `rhagent.forward` on seeded synthetic bars with a deterministic stub
 agent and asserts SHA-256 hashes against

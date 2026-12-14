@@ -64,6 +64,11 @@ def net_returns(
     return net[fwd.notna()].fillna(0.0)
 
 
+def drawdowns(equity: pd.Series) -> pd.Series:
+    """The initial dollar is a peak even when the first scored day loses money."""
+    return equity / equity.cummax().clip(lower=1.0) - 1.0
+
+
 def result_from_returns(net: pd.Series) -> BacktestResult:
     if len(net) == 0:
         empty = pd.Series(dtype=float)
@@ -79,9 +84,7 @@ def result_from_returns(net: pd.Series) -> BacktestResult:
         else 0.0
     )
 
-    running_max = equity.cummax()
-    drawdown = equity / running_max - 1.0
-    max_drawdown = float(drawdown.min())
+    max_drawdown = float(drawdowns(equity).min())
 
     active = net[net != 0]
     hit_rate = float((active > 0).mean()) if len(active) else 0.0

@@ -1,13 +1,9 @@
-"""Append-only audit trail.
-
-Every decision and its outcome is written as one JSON object per line. This is
-the project's only persistent state besides the daily P&L tracker — it is the
-record of what the agent did and why.
-"""
+"""Append one JSON object per event to the local order audit trail."""
 
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict
@@ -24,6 +20,7 @@ class Journal:
             "event": event,
             **fields,
         }
-        with self.path.open("a", encoding="utf-8") as fh:
+        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, sort_keys=True) + "\n")
         return entry

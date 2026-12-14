@@ -6,6 +6,7 @@ import json
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 
 from rhagent.engine import AgentEngine, Decision
 
@@ -268,3 +269,47 @@ def test_a_rate_limit_or_parse_failure_does_not_trip_the_cutoff():
     eng = AgentEngine(complete=lambda p: next(replies), allow_short=True)
     assert eng.decide("AAA", _hist([10, 11, 12, 13, 14, 15, 16]), 0.0).status == "failed"
     assert eng.decide("AAA", _hist([10, 11, 12, 13, 14, 15, 16]), 0.0).status == "ok"
+
+
+@pytest.mark.parametrize("value", [
+    "true", "false", "0.75", "-0.75", "1.1", "-1.1", "1.0000000000000001",
+    "1e-400", "null", '"1"', "NaN", "Infinity", "1e300", "[0]",
+])
+def test_target_must_be_an_exact_position_before_any_conversion(value):
+    raw = '{"target": ' + value + ', "reason": "hold"}'
+    decision = AgentEngine(complete=lambda _: raw, allow_short=True).decide(
+        "AAA", _hist([100, 101, 102]), -1.0)
+    assert decision.status == "failed" and decision.target == -1.0
+    assert "parse-fail" in decision.reason
+
+
+@pytest.mark.parametrize("raw", [
+    '{"target": 1, "target": 0, "reason": "first"}',
+    '{"target": 1, "reason": "first", "reason": "second"}',
+    '{"target": 1, "reason": unquoted, "target": 0}',
+    '{"target": 1, "reason": unquoted, target: 0}',
+    '{"target": 1, "reason": "x",}',
+    '{"target": 1, "reason": null}',
+    '{"target": 1, "reason": ""}',
+    '{"target": 1}',
+    '{"target": 1, "reason": "x", "side": "sell"}',
+    '{"target": 1, "reason": "x"} {"target": 0, "reason": "y"}',
+    '[{"target": 0, "reason": "nested"}]',
+    '{"target": 1, "reason": {"target": 0, "reason": "nested"}}',
+])
+def test_ambiguous_or_incomplete_model_decision_stays_retryable(raw):
+    replies = iter([raw, '{"target": 1, "reason": "valid"}'])
+    eng = AgentEngine(complete=lambda _: next(replies))
+    decision = eng.decide("AAA", _hist([10, 11, 12]), 1.0)
+    assert decision.status == "failed" and decision.target == 1.0
+    assert "parse-fail" in decision.reason
+    assert eng.decide("AAA", _hist([10, 11, 12]), 1.0).status == "ok"
+
+
+@pytest.mark.parametrize("value,expected", [("-1.0", -1), ("0e10", 0), ("1.00", 1)])
+def test_exact_numeric_targets_and_braces_in_reasons_are_preserved(value, expected):
+    raw = '```json\n{"target": ' + value + ', "reason": "reversion {signal}"}\n```'
+    decision = AgentEngine(complete=lambda _: raw, allow_short=True).decide(
+        "AAA", _hist([100, 101, 102]), 0)
+    assert decision.status == "ok" and decision.target == expected
+    assert "reversion {signal}" in decision.reason

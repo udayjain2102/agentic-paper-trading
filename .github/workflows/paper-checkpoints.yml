@@ -1,0 +1,81 @@
+name: paper-checkpoints
+
+# A manual recovery or stop confirmation never runs a tick or closes the
+# daily-run failure alert. Serialize with the existing state writer.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Action to perform before rendering
+        type: choice
+        options: [render, retry-publication, confirm-collection-ended]
+        default: render
+      effective_date:
+        description: For a confirmed stop only, first date collection ended (YYYY-MM-DD)
+        type: string
+      stop_change:
+        description: For a confirmed stop only, full main commit SHA that ended collection
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: paper-run
+  queue: max
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            constraints-paper.txt
+
+      - run: pip install -r requirements.txt -c constraints-paper.txt
+
+      - name: Verify paper code
+        id: tests
+        env:
+          PYTHONPATH: src
+          PYTHON_DOTENV_DISABLED: "1"
+        run: python -m pytest -q
+
+      - name: Retry publication using the original run
+        if: inputs.operation == 'retry-publication'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/checkpoint.py --publish
+
+      - name: Confirm the approved February stop took effect
+        if: inputs.operation == 'confirm-collection-ended'
+        env:
+          STOP_DATE: ${{ inputs.effective_date }}
+          STOP_CHANGE: ${{ inputs.stop_change }}
+        run: python scripts/checkpoint.py --stop-date "$STOP_DATE" --stop-change "$STOP_CHANGE"
+
+      - name: Render the public dashboard
+        id: render
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
+        run: |
+          git fetch origin refs/heads/paper-state:refs/remotes/origin/paper-state
+          mkdir "$RUNNER_TEMP/paper-site"
+          python scripts/checkpoint.py --render "$RUNNER_TEMP/paper-site/index.html"
+
+      - name: Deploy the public dashboard
+        if: ${{ !cancelled() && steps.render.outcome == 'success' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_nIr8FIk1aHaczeM9eK0Qobfu
+          VERCEL_PROJECT_ID: prj_CVEuzY6WJp9SUS3r8AELmwnqypXv
+        run: bash scripts/deploy_paper_dashboard.sh

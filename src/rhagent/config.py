@@ -1,9 +1,9 @@
-"""Configuration loading: limits + the LIVE/DRY_RUN switch."""
+"""Configuration for paper trading and read-only market data."""
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -38,15 +38,15 @@ class Config:
     agent: AgentConfig
     dry_run: bool
     mcp_url: str
-    mcp_token: str
-    nvidia_api_key: str
+    mcp_token: str = field(repr=False)
+    nvidia_api_key: str = field(repr=False)
     nvidia_base_url: str
     strategy: "StrategyConfig | None" = None
 
 
 def is_live() -> bool:
-    """Real orders require the literal string 'true'. Everything else is paper."""
-    return os.environ.get("LIVE", "").strip().lower() == "true"
+    """Legacy callers must never treat an environment flag as approval."""
+    return False
 
 
 def load(path: str | Path = "config.yaml") -> Config:
