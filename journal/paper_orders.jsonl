@@ -1338,3 +1338,28 @@
 {"event": "order_rejected", "notional_usd": 250.0, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "WFC", "ts": "2026-12-12T04:17:57.619382+00:00"}
 {"event": "order_rejected", "notional_usd": 250.0, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "WMT", "ts": "2026-12-12T04:17:57.619406+00:00"}
 {"event": "paper_run_end", "n_accepted": 2, "n_orders": 27, "ts": "2026-12-12T04:17:57.619810+00:00"}
+{"broker_order_id": "mock-7b035ccea72e45b097354f93ead4781c", "cash_after_usd": 3663.5280042384456, "event": "order_placed", "event_id": "16a286f98ddb4b7e92a1e5bb9de10a67", "notional_usd": 250, "previous_event_id": null, "price": 151.1699981689453, "realized_after_usd": 0.0, "session": "2026-12-14", "side": "buy", "status": "filled", "symbol": "BA", "ts": "2026-12-15T08:45:41.093638+00:00"}
+{"broker_order_id": "mock-1f58a6b620fd4a5ea9e19c7cd1390c2b", "cash_after_usd": 3413.5280042384456, "event": "order_placed", "event_id": "11bcc3603f864518971a245603d8247a", "notional_usd": 250, "previous_event_id": "16a286f98ddb4b7e92a1e5bb9de10a67", "price": 54.869998931884766, "realized_after_usd": 0.0, "session": "2026-12-14", "side": "buy", "status": "filled", "symbol": "BMY", "ts": "2026-12-15T08:45:41.100731+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "C", "ts": "2026-12-15T08:45:41.106959+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "COST", "ts": "2026-12-15T08:45:41.108121+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "CRM", "ts": "2026-12-15T08:45:41.108891+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "CVX", "ts": "2026-12-15T08:45:41.109434+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "GILD", "ts": "2026-12-15T08:45:41.109974+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "GOOGL", "ts": "2026-12-15T08:45:41.110525+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "GS", "ts": "2026-12-15T08:45:41.111061+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "INTC", "ts": "2026-12-15T08:45:41.111580+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "JNJ", "ts": "2026-12-15T08:45:41.112090+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "JPM", "ts": "2026-12-15T08:45:41.112603+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "KO", "ts": "2026-12-15T08:45:41.113109+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "LIN", "ts": "2026-12-15T08:45:41.113633+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "MS", "ts": "2026-12-15T08:45:41.114130+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "MSFT", "ts": "2026-12-15T08:45:41.114642+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "NOW", "ts": "2026-12-15T08:45:41.115127+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "NVDA", "ts": "2026-12-15T08:45:41.115630+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "QCOM", "ts": "2026-12-15T08:45:41.116113+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "SPY", "ts": "2026-12-15T08:45:41.116607+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "TXN", "ts": "2026-12-15T08:45:41.117211+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "UNP", "ts": "2026-12-15T08:45:41.117734+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "WFC", "ts": "2026-12-15T08:45:41.118248+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "WMT", "ts": "2026-12-15T08:45:41.118769+00:00"}
+{"event": "paper_run_end", "n_accepted": 2, "n_orders": 24, "ts": "2026-12-15T08:45:41.119221+00:00"}

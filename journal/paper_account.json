@@ -1,6 +1,7 @@
 {
-  "cash_usd": 3913.5280042384456,
-  "date": "2026-12-12",
+  "cash_usd": 3413.5280042384456,
+  "date": "2026-12-14",
+  "last_event_id": "11bcc3603f864518971a245603d8247a",
   "positions": {
     "AAPL": {
       "cost_basis_usd": 250.0,
@@ -14,6 +15,10 @@
       "cost_basis_usd": 250.0,
       "shares": 0.8318914186724081
     },
+    "BA": {
+      "cost_basis_usd": 250.0,
+      "shares": 1.65376730189944
+    },
     "BAC": {
       "cost_basis_usd": 250.0,
       "shares": 5.2642659752390895
@@ -21,7 +26,67 @@
     "BLK": {
       "cost_basis_usd": 250.0,
       "shares": 0.22996541423474684
+    },
+    "BMY": {
+      "cost_basis_usd": 250.0,
+      "shares": 4.556223890405907
     }
   },
-  "realized_pnl_today_usd": 0.0
+  "realized_pnl_today_usd": 0.0,
+  "session_fills": [
+    {
+      "broker_order_id": "mock-7b035ccea72e45b097354f93ead4781c",
+      "cash_after_usd": 3663.5280042384456,
+      "event": "order_placed",
+      "event_id": "16a286f98ddb4b7e92a1e5bb9de10a67",
+      "notional_usd": 250,
+      "previous_event_id": null,
+      "price": 151.1699981689453,
+      "realized_after_usd": 0.0,
+      "session": "2026-12-14",
+      "side": "buy",
+      "status": "filled",
+      "symbol": "BA",
+      "ts": "2026-12-15T08:45:41.093638+00:00"
+    },
+    {
+      "broker_order_id": "mock-1f58a6b620fd4a5ea9e19c7cd1390c2b",
+      "cash_after_usd": 3413.5280042384456,
+      "event": "order_placed",
+      "event_id": "11bcc3603f864518971a245603d8247a",
+      "notional_usd": 250,
+      "previous_event_id": "16a286f98ddb4b7e92a1e5bb9de10a67",
+      "price": 54.869998931884766,
+      "realized_after_usd": 0.0,
+      "session": "2026-12-14",
+      "side": "buy",
+      "status": "filled",
+      "symbol": "BMY",
+      "ts": "2026-12-15T08:45:41.100731+00:00"
+    }
+  ],
+  "session_rejections": [
+    "C",
+    "COST",
+    "CRM",
+    "CVX",
+    "GILD",
+    "GOOGL",
+    "GS",
+    "INTC",
+    "JNJ",
+    "JPM",
+    "KO",
+    "LIN",
+    "MS",
+    "MSFT",
+    "NOW",
+    "NVDA",
+    "QCOM",
+    "SPY",
+    "TXN",
+    "UNP",
+    "WFC",
+    "WMT"
+  ]
 }
