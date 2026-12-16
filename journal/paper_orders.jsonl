@@ -1363,3 +1363,38 @@
 {"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "WFC", "ts": "2026-12-15T08:45:41.118248+00:00"}
 {"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "WMT", "ts": "2026-12-15T08:45:41.118769+00:00"}
 {"event": "paper_run_end", "n_accepted": 2, "n_orders": 24, "ts": "2026-12-15T08:45:41.119221+00:00"}
+{"broker_order_id": "mock-363d3efd268a40dfbcff281ffb7accec", "cash_after_usd": 3163.5280042384456, "event": "order_placed", "event_id": "a0fcafcdbb664a6695a382da5aa63ed5", "notional_usd": 250, "previous_event_id": "11bcc3603f864518971a245603d8247a", "price": 280.5299987792969, "realized_after_usd": 0.0, "session": "2026-12-15", "side": "buy", "status": "filled", "symbol": "ABBV", "ts": "2026-12-16T20:24:37.420381+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "C", "ts": "2026-12-16T20:24:37.428170+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "CAT", "ts": "2026-12-16T20:24:37.428879+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "COST", "ts": "2026-12-16T20:24:37.429426+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "CRM", "ts": "2026-12-16T20:24:37.429985+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "CVX", "ts": "2026-12-16T20:24:37.430524+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "DHR", "ts": "2026-12-16T20:24:37.431055+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "GILD", "ts": "2026-12-16T20:24:37.431578+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "GOOGL", "ts": "2026-12-16T20:24:37.432115+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "GS", "ts": "2026-12-16T20:24:37.432624+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "HD", "ts": "2026-12-16T20:24:37.433140+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "HON", "ts": "2026-12-16T20:24:37.433658+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "INTC", "ts": "2026-12-16T20:24:37.434134+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "JNJ", "ts": "2026-12-16T20:24:37.434646+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "JPM", "ts": "2026-12-16T20:24:37.435151+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "KO", "ts": "2026-12-16T20:24:37.435650+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "LIN", "ts": "2026-12-16T20:24:37.436137+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "LLY", "ts": "2026-12-16T20:24:37.436643+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "LOW", "ts": "2026-12-16T20:24:37.437152+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "MRK", "ts": "2026-12-16T20:24:37.437655+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "MS", "ts": "2026-12-16T20:24:37.438254+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "MSFT", "ts": "2026-12-16T20:24:37.438777+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "NOW", "ts": "2026-12-16T20:24:37.439286+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "NVDA", "ts": "2026-12-16T20:24:37.439784+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "PFE", "ts": "2026-12-16T20:24:37.440260+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "PM", "ts": "2026-12-16T20:24:37.440778+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "QCOM", "ts": "2026-12-16T20:24:37.441288+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "SBUX", "ts": "2026-12-16T20:24:37.441814+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "SPY", "ts": "2026-12-16T20:24:37.442296+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "TMO", "ts": "2026-12-16T20:24:37.442818+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "TXN", "ts": "2026-12-16T20:24:37.443298+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "UNP", "ts": "2026-12-16T20:24:37.443821+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "WFC", "ts": "2026-12-16T20:24:37.444300+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Order would push deployed capital to $2192.47, over cap $2000.00.", "side": "buy", "symbol": "WMT", "ts": "2026-12-16T20:24:37.444806+00:00"}
+{"event": "paper_run_end", "n_accepted": 1, "n_orders": 34, "ts": "2026-12-16T20:24:37.445274+00:00"}
