@@ -1,15 +1,11 @@
 {
-  "cash_usd": 3163.5280042384456,
-  "date": "2026-12-15",
-  "last_event_id": "a0fcafcdbb664a6695a382da5aa63ed5",
+  "cash_usd": 3152.799775317523,
+  "date": "2026-12-16",
+  "last_event_id": "79896cd254274276b3de054cdecf467d",
   "positions": {
     "AAPL": {
       "cost_basis_usd": 250.0,
       "shares": 0.7322145252698924
-    },
-    "ABBV": {
-      "cost_basis_usd": 250.0,
-      "shares": 0.8911702886958769
     },
     "ADBE": {
       "cost_basis_usd": 250.0,
@@ -23,10 +19,6 @@
       "cost_basis_usd": 250.0,
       "shares": 1.65376730189944
     },
-    "BAC": {
-      "cost_basis_usd": 250.0,
-      "shares": 5.2642659752390895
-    },
     "BLK": {
       "cost_basis_usd": 250.0,
       "shares": 0.22996541423474684
@@ -34,39 +26,86 @@
     "BMY": {
       "cost_basis_usd": 250.0,
       "shares": 4.556223890405907
+    },
+    "C": {
+      "cost_basis_usd": 250.0,
+      "shares": 2.370567060215427
+    },
+    "COST": {
+      "cost_basis_usd": 250.0,
+      "shares": 0.2466675194039896
     }
   },
-  "realized_pnl_today_usd": 0.0,
+  "realized_pnl_today_usd": -10.728228920922504,
   "session_fills": [
     {
-      "broker_order_id": "mock-363d3efd268a40dfbcff281ffb7accec",
-      "cash_after_usd": 3163.5280042384456,
+      "broker_order_id": "mock-e94dceab0ddf484ea9a1f30d82952cd3",
+      "cash_after_usd": 3417.0659513724227,
       "event": "order_placed",
-      "event_id": "a0fcafcdbb664a6695a382da5aa63ed5",
-      "notional_usd": 250,
-      "previous_event_id": "11bcc3603f864518971a245603d8247a",
-      "price": 280.5299987792969,
-      "realized_after_usd": 0.0,
-      "session": "2026-12-15",
-      "side": "buy",
+      "event_id": "d42b09bad37c4d6586722bcef513d27f",
+      "notional_usd": 253.53794713397699,
+      "previous_event_id": "a0fcafcdbb664a6695a382da5aa63ed5",
+      "price": 284.5,
+      "realized_after_usd": 3.537947133976985,
+      "session": "2026-12-16",
+      "side": "sell",
       "status": "filled",
       "symbol": "ABBV",
-      "ts": "2026-12-16T20:24:37.420381+00:00"
+      "ts": "2026-12-17T17:22:09.050009+00:00"
+    },
+    {
+      "broker_order_id": "mock-84912a1dd781453c8884ada79c5dfae2",
+      "cash_after_usd": 3652.799775317523,
+      "event": "order_placed",
+      "event_id": "267ed6dfcb3e4889a61feb75904ce3ab",
+      "notional_usd": 235.7338239451005,
+      "previous_event_id": "d42b09bad37c4d6586722bcef513d27f",
+      "price": 44.779998779296875,
+      "realized_after_usd": -10.728228920922504,
+      "session": "2026-12-16",
+      "side": "sell",
+      "status": "filled",
+      "symbol": "BAC",
+      "ts": "2026-12-17T17:22:09.060598+00:00"
+    },
+    {
+      "broker_order_id": "mock-7b55b9bdd23842ce8c41e364c791d443",
+      "cash_after_usd": 3402.799775317523,
+      "event": "order_placed",
+      "event_id": "7e8c3e4197b24c928df4a7fcb33c4fe6",
+      "notional_usd": 250,
+      "previous_event_id": "267ed6dfcb3e4889a61feb75904ce3ab",
+      "price": 105.45999908447266,
+      "realized_after_usd": -10.728228920922504,
+      "session": "2026-12-16",
+      "side": "buy",
+      "status": "filled",
+      "symbol": "C",
+      "ts": "2026-12-17T17:22:09.070345+00:00"
+    },
+    {
+      "broker_order_id": "mock-6ebc7afc56e240c3afa3e38a920380f3",
+      "cash_after_usd": 3152.799775317523,
+      "event": "order_placed",
+      "event_id": "79896cd254274276b3de054cdecf467d",
+      "notional_usd": 250,
+      "previous_event_id": "7e8c3e4197b24c928df4a7fcb33c4fe6",
+      "price": 1013.510009765625,
+      "realized_after_usd": -10.728228920922504,
+      "session": "2026-12-16",
+      "side": "buy",
+      "status": "filled",
+      "symbol": "COST",
+      "ts": "2026-12-17T17:22:09.080283+00:00"
     }
   ],
   "session_rejections": [
-    "C",
-    "CAT",
-    "COST",
     "CRM",
     "CVX",
-    "DHR",
     "GILD",
     "GOOGL",
-    "GS",
     "HD",
     "HON",
-    "INTC",
     "JNJ",
     "JPM",
     "KO",
@@ -77,14 +116,10 @@
     "MS",
     "MSFT",
     "NOW",
-    "NVDA",
     "PFE",
     "PM",
-    "QCOM",
     "SBUX",
     "SPY",
-    "TMO",
-    "TXN",
     "UNP",
     "WFC",
     "WMT"

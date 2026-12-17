@@ -668,3 +668,9 @@ These lessons avoid verbatim repetition of prior guidance, introduce a volatilit
 - Avoid longs on up momentum: n=221 avg -0.60% win_rate 37%.
 - Avoid longs on down momentum: n=8 avg -0.96% win_rate 12%.
 - Prefer shorts over longs: shorts avg +0.84% vs longs avg -0.60% by setup.
+
+## 2026-12-17
+- Short down-momentum names: n=320 avg +0.56% win_rate 62%.
+- Avoid longs on up momentum: n=180 avg -0.77% win_rate 35%.
+- Avoid longs on down momentum: n=7 avg -0.92% win_rate 14%.
+- Prefer shorts over longs: shorts avg +0.56% vs longs avg -0.77% by setup.
