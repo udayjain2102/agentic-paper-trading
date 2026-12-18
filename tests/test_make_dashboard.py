@@ -1,13 +1,14 @@
-"""Tests for scripts/make_dashboard.py (dashboard v2).
+"""Tests for the self-contained paper dashboard.
 
 The public build is an allowlist: it must never emit agent memory, decision
 reasons, paper orders or the paper account. The private (--private) build adds
-the Tickets tab and is local-only.
+Tickets and Trade details and is local-only.
 """
 
 import importlib.util
 import json
 from datetime import date
+from html import unescape
 from pathlib import Path
 
 import pandas as pd
@@ -51,6 +52,8 @@ def _privacy_fixture(tmp_path: Path) -> Path:
     ])
     (journal / "agent_memory.md").write_text(
         "\n## 2026-01-06\n- MARKER_MEMORY_XYZ lesson\n")
+    (journal / "agent_memory_archive.md").write_text("MARKER_ARCHIVE_OPQ\n")
+    (fwd / "trades.jsonl").write_text('{"note":"MARKER_TRADE_LMN"}\n')
     (fwd / "decisions.jsonl").write_text(
         json.dumps({"date": "2026-01-06", "symbol": "AAA", "target": 1.0,
                     "reason": "MARKER_REASON_QRS because reasons", "status": "ok"})
@@ -68,12 +71,13 @@ def _privacy_fixture(tmp_path: Path) -> Path:
 def test_public_build_contains_no_private_markers(tmp_path, monkeypatch):
     mod = _mod()
     journal = _privacy_fixture(tmp_path)
+    _write_returns(journal / "forward" / mod.RULE, [("2026-01-05", .02), ("2026-01-06", -.01)])
     path_open = Path.open
     private_reads = []
 
     def public_open(path, *args, **kwargs):
-        if path.name in {"decisions.jsonl", "agent_memory.md",
-                         "paper_orders.jsonl", "paper_account.json"}:
+        if path.name in {"decisions.jsonl", "trades.jsonl", "agent_memory.md",
+                         "agent_memory_archive.md", "paper_orders.jsonl", "paper_account.json"}:
             private_reads.append(path.name)
             raise AssertionError(path.name)
         return path_open(path, *args, **kwargs)
@@ -87,9 +91,18 @@ def test_public_build_contains_no_private_markers(tmp_path, monkeypatch):
                      "--out", str(out)]) == 0
     assert not private_reads
     html = out.read_text()
-    for marker in ("MARKER_MEMORY_XYZ", "MARKER_REASON_QRS",
-                   "MARKER_ORDER_TUV", "MARKER_ACCT_WXY"):
+    for marker in ("MARKER_", "data-symbol=", "page-tickets", "page-trades",
+                   "account-figures", ".filters", "paper_account.json", "decisions.jsonl"):
         assert marker not in html, marker
+    assert html.count('data-tab="') == 3
+    assert all(f'data-tab="{tab}"' in html for tab in ("overview", "compare", "records"))
+    assert '<script src=' not in html and "default-src 'none'" in html
+    pairs = json.loads(unescape(html.split('data-pairs="')[1].split('"')[0]))
+    assert set(pairs) == {f"{a}:{b}" for a, b in mod.SHARED_PAIRS}
+    rows = pairs[f"agent:{mod.RULE}"]["all"]
+    assert len(rows) == 2 and rows[-1][0] == "2026-01-06"
+    assert rows[-1][1:3] == pytest.approx([1.01 * .995 - 1, 1.02 * .99 - 1])
+    assert all(len(row) == 5 and row[3:] == list(mod.shared_percent(*row[1:3])) for row in rows)
     assert "PUBLIC · PAPER ONLY" in html
     assert "Tickets" not in html           # no private tab in the nav
     assert 'data-tab="trades"' not in html
@@ -107,6 +120,8 @@ def test_private_build_adds_tickets_memory_and_markers(tmp_path):
                      "--private", "--out", str(out)]) == 0
     html = out.read_text()
     assert "PRIVATE · LOCAL BUILD" in html
+    assert "PUBLIC · PAPER ONLY" not in html
+    assert html.count('data-tab="') == 5 and 'data-symbol="AAA"' in html
     for marker in ("MARKER_MEMORY_XYZ", "MARKER_REASON_QRS",
                    "MARKER_ORDER_TUV"):
         assert marker in html, marker
@@ -173,6 +188,35 @@ def test_shared_compounds_on_partial_overlap(tmp_path):
     assert s["days"] == 2                  # 01-06 and 01-07 overlap; 01-08 dropped
     assert s["a"] == pytest.approx(1.00 * 1.05 - 1)   # compounded, not summed
     assert s["b"] == pytest.approx(1.20 * 0.90 - 1)
+
+
+def test_interactive_comparison_restarts_after_selecting_the_last_30_shared_days():
+    mod = _mod()
+    dates = pd.bdate_range("2026-01-05", periods=36)
+    a = pd.Series([.5, .4] + [.01] * 34, index=dates).drop(dates[[5, 30]])
+    b = pd.Series([-.2, -.1] + [.02] * 34, index=dates).drop(dates[[7, 35]])
+    paths = mod._comparison_paths(a, b)
+    common = dates.delete([5, 7, 30, 35])
+    for window, index in (("all", common), ("30", common[-30:])):
+        rows = paths[window]
+        assert [r[0] for r in rows] == list(index.strftime("%Y-%m-%d"))
+        s = mod._shared(a.loc[index], b.loc[index])
+        assert rows[-1][1:3] == pytest.approx([s["a"], s["b"]])
+    assert paths["30"][0][1:3] == pytest.approx([.01, .02])
+    assert paths["30"][-1][1:3] == pytest.approx([1.01**30 - 1, 1.02**30 - 1])
+
+
+def test_comparison_handles_no_overlap_one_day_and_near_ties():
+    mod = _mod()
+    days = pd.date_range("2026-01-05", periods=2)
+    a, b = pd.Series([.01], index=days[:1]), pd.Series([.010001], index=days[1:])
+    for other in (b, b.iloc[:0]):
+        assert mod._comparison_paths(a, other) == {"all": [], "30": []}
+    b.index = a.index
+    paths = mod._comparison_paths(a, b)
+    assert len(paths["all"]) == 1 and paths["all"] == paths["30"]
+    row, = paths["all"]
+    assert row[3] != row[4] and row[3:] == list(mod.shared_percent(*row[1:3]))
 
 
 def test_excluded_rate_window_and_failed_day(tmp_path):
@@ -338,7 +382,10 @@ def test_overview_answer_uses_last_scored_date_and_cached_spy(tmp_path, second_n
                   "Excluded-day rate", "GitHub Actions"):
         assert label not in visible and label in behind.split("</details>", 1)[0]
     assert "AI agent vs Mean-reversion rule" in html
+    assert "November criteria" in html and "Verdict pending" in html
+    assert all(label in html for label in ("Worst drawdown", "Scored days", "Sharpe lower bound", "Net return"))
     if second_net < 0:
+        assert "Drawdown crossed the limit." in html and 'aria-label="Limit breached"' in html
         assert record["locked"] and crit["maxdd"]["locked"]
         assert "The mean-reversion rule can no longer pass" in html
         assert "fell 3.11% from its peak on November 19, beyond the 3% limit" in html
@@ -347,6 +394,7 @@ def test_overview_answer_uses_last_scored_date_and_cached_spy(tmp_path, second_n
         assert "drawdown limit breached" in html
     else:
         assert not record["locked"]
+        assert "The rule is still under review." in html and 'aria-label="Limit breached"' not in html
         assert "No verdict yet." in html
         assert "first scheduled run on or after November 25 and so far it gained 2.00% after costs." in html
         rule_card = html.split('<div class="rec">')[1]
@@ -425,6 +473,41 @@ def test_builds_on_empty_journal_missing_bars_and_data(tmp_path):
     html = out.read_text()
     assert "PUBLIC · PAPER ONLY" in html
     assert "Paper-trading records" in html and "Hypothesis pipeline" in html
+    assert 'class="box bad"' in html and "Waiting for scored days." in html
+    assert 'data-points=' not in html
+
+
+def test_incomplete_records_are_flagged_and_empty_rule_has_no_zero_returns(tmp_path):
+    mod = _mod()
+    journal = tmp_path / "journal"
+    rule = journal / "forward" / mod.RULE
+    _write_returns(rule, [])
+    (rule / "run.json").write_text("{}")
+    _write_returns(rule.parent / "agent", [("2026-01-05", -.004)])
+    d = mod._build(journal, tmp_path / "data", tmp_path / "bars", tmp_path / "ledger", date(2026, 1, 7))
+    page = mod.render(d, None)
+    assert "freshness unknown" in page and 'class="box bad"' in page
+    assert 'class="requirements"' not in page and "Waiting for scored days." in page
+    assert "+0.00%" not in page.split('<div class="rec">')[1].split('<div class="rec">')[0]
+    compare = page.split('id="page-compare"')[1].split('id="page-records"')[0]
+    assert "Incomplete preview · Mean-reversion rule" in compare
+    assert "Incomplete preview · AI agent" in compare
+
+
+def test_day_warning_and_due_checkpoint_are_distinct_from_a_verified_result(tmp_path):
+    mod = _mod()
+    journal = tmp_path / "journal"
+    _write_returns(journal / "forward" / mod.RULE, [("2027-02-01", .01)])
+
+    def brief(day):
+        return mod._brief(mod._build(journal, tmp_path / "data", tmp_path / "bars",
+                                     tmp_path / "ledger", day))
+
+    early = brief(date(2027, 2, 1))
+    assert 'aria-label="At risk"' in early and "Verdict pending" in early
+    due = brief(date(2027, 2, 2))
+    assert "Rule checkpoint due" in due and "Current results are provisional" in due
+    assert "Verdict pending" not in due and "Drawdown crossed the limit" not in due
 
 
 def test_bars_yaml_missing_and_malformed(tmp_path):
