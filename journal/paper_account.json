@@ -1,127 +1,118 @@
 {
-  "cash_usd": 3152.799775317523,
-  "date": "2026-12-16",
-  "last_event_id": "79896cd254274276b3de054cdecf467d",
+  "cash_usd": 3906.9020940684795,
+  "date": "2026-12-17",
+  "last_event_id": "fef4f66d24cf440581f3f52fc3a76b32",
   "positions": {
     "AAPL": {
       "cost_basis_usd": 250.0,
       "shares": 0.7322145252698924
     },
-    "ADBE": {
-      "cost_basis_usd": 250.0,
-      "shares": 1.225370036097708
-    },
-    "AXP": {
-      "cost_basis_usd": 250.0,
-      "shares": 0.8318914186724081
-    },
     "BA": {
       "cost_basis_usd": 250.0,
       "shares": 1.65376730189944
-    },
-    "BLK": {
-      "cost_basis_usd": 250.0,
-      "shares": 0.22996541423474684
     },
     "BMY": {
       "cost_basis_usd": 250.0,
       "shares": 4.556223890405907
     },
-    "C": {
-      "cost_basis_usd": 250.0,
-      "shares": 2.370567060215427
-    },
     "COST": {
       "cost_basis_usd": 250.0,
       "shares": 0.2466675194039896
+    },
+    "CRM": {
+      "cost_basis_usd": 250.0,
+      "shares": 1.569957243004065
     }
   },
-  "realized_pnl_today_usd": -10.728228920922504,
+  "realized_pnl_today_usd": 4.102318750956698,
   "session_fills": [
     {
-      "broker_order_id": "mock-e94dceab0ddf484ea9a1f30d82952cd3",
-      "cash_after_usd": 3417.0659513724227,
+      "broker_order_id": "mock-316add0bf69f461d90a630c2ddf5da49",
+      "cash_after_usd": 3400.8759353859714,
       "event": "order_placed",
-      "event_id": "d42b09bad37c4d6586722bcef513d27f",
-      "notional_usd": 253.53794713397699,
-      "previous_event_id": "a0fcafcdbb664a6695a382da5aa63ed5",
-      "price": 284.5,
-      "realized_after_usd": 3.537947133976985,
-      "session": "2026-12-16",
+      "event_id": "c5b6d234ccb144528b0fb6db1a3a8e69",
+      "notional_usd": 248.07616006844842,
+      "previous_event_id": "79896cd254274276b3de054cdecf467d",
+      "price": 202.4499969482422,
+      "realized_after_usd": -1.9238399315515835,
+      "session": "2026-12-17",
       "side": "sell",
       "status": "filled",
-      "symbol": "ABBV",
-      "ts": "2026-12-17T17:22:09.050009+00:00"
+      "symbol": "ADBE",
+      "ts": "2026-12-18T16:54:14.183683+00:00"
     },
     {
-      "broker_order_id": "mock-84912a1dd781453c8884ada79c5dfae2",
-      "cash_after_usd": 3652.799775317523,
+      "broker_order_id": "mock-4b600a0ce63342f494cdbaf48dd8be29",
+      "cash_after_usd": 3648.87940105862,
       "event": "order_placed",
-      "event_id": "267ed6dfcb3e4889a61feb75904ce3ab",
-      "notional_usd": 235.7338239451005,
-      "previous_event_id": "d42b09bad37c4d6586722bcef513d27f",
-      "price": 44.779998779296875,
-      "realized_after_usd": -10.728228920922504,
-      "session": "2026-12-16",
+      "event_id": "bd4db726bb2b49e9b41d99e7b36376af",
+      "notional_usd": 248.0034656726485,
+      "previous_event_id": "c5b6d234ccb144528b0fb6db1a3a8e69",
+      "price": 298.1199951171875,
+      "realized_after_usd": -3.920374258903081,
+      "session": "2026-12-17",
       "side": "sell",
       "status": "filled",
-      "symbol": "BAC",
-      "ts": "2026-12-17T17:22:09.060598+00:00"
+      "symbol": "AXP",
+      "ts": "2026-12-18T16:54:14.191550+00:00"
     },
     {
-      "broker_order_id": "mock-7b55b9bdd23842ce8c41e364c791d443",
-      "cash_after_usd": 3402.799775317523,
+      "broker_order_id": "mock-8ccfdfbbf8714a23ac8141da114f9320",
+      "cash_after_usd": 3900.2408064167917,
       "event": "order_placed",
-      "event_id": "7e8c3e4197b24c928df4a7fcb33c4fe6",
-      "notional_usd": 250,
-      "previous_event_id": "267ed6dfcb3e4889a61feb75904ce3ab",
-      "price": 105.45999908447266,
-      "realized_after_usd": -10.728228920922504,
-      "session": "2026-12-16",
-      "side": "buy",
+      "event_id": "ce2fbc15c7274806856783b7f27b7e64",
+      "notional_usd": 251.36140535817168,
+      "previous_event_id": "bd4db726bb2b49e9b41d99e7b36376af",
+      "price": 1093.0400390625,
+      "realized_after_usd": -2.5589689007314007,
+      "session": "2026-12-17",
+      "side": "sell",
+      "status": "filled",
+      "symbol": "BLK",
+      "ts": "2026-12-18T16:54:14.198724+00:00"
+    },
+    {
+      "broker_order_id": "mock-e9201bf9f0eb42fe89a115804955c445",
+      "cash_after_usd": 4156.9020940684795,
+      "event": "order_placed",
+      "event_id": "645909a5a8ef46419b239aa54047c766",
+      "notional_usd": 256.6612876516881,
+      "previous_event_id": "ce2fbc15c7274806856783b7f27b7e64",
+      "price": 108.2699966430664,
+      "realized_after_usd": 4.102318750956698,
+      "session": "2026-12-17",
+      "side": "sell",
       "status": "filled",
       "symbol": "C",
-      "ts": "2026-12-17T17:22:09.070345+00:00"
+      "ts": "2026-12-18T16:54:14.205781+00:00"
     },
     {
-      "broker_order_id": "mock-6ebc7afc56e240c3afa3e38a920380f3",
-      "cash_after_usd": 3152.799775317523,
+      "broker_order_id": "mock-7e4b63a016c940be9b6da0a776e02245",
+      "cash_after_usd": 3906.9020940684795,
       "event": "order_placed",
-      "event_id": "79896cd254274276b3de054cdecf467d",
+      "event_id": "fef4f66d24cf440581f3f52fc3a76b32",
       "notional_usd": 250,
-      "previous_event_id": "7e8c3e4197b24c928df4a7fcb33c4fe6",
-      "price": 1013.510009765625,
-      "realized_after_usd": -10.728228920922504,
-      "session": "2026-12-16",
+      "previous_event_id": "645909a5a8ef46419b239aa54047c766",
+      "price": 159.24000549316406,
+      "realized_after_usd": 4.102318750956698,
+      "session": "2026-12-17",
       "side": "buy",
       "status": "filled",
-      "symbol": "COST",
-      "ts": "2026-12-17T17:22:09.080283+00:00"
+      "symbol": "CRM",
+      "ts": "2026-12-18T16:54:14.212182+00:00"
     }
   ],
   "session_rejections": [
-    "CRM",
-    "CVX",
     "GILD",
-    "GOOGL",
     "HD",
-    "HON",
     "JNJ",
-    "JPM",
     "KO",
     "LIN",
     "LLY",
     "LOW",
-    "MRK",
-    "MS",
-    "MSFT",
-    "NOW",
     "PFE",
     "PM",
-    "SBUX",
-    "SPY",
     "UNP",
-    "WFC",
     "WMT"
   ]
 }
