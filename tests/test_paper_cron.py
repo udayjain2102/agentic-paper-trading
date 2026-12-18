@@ -177,7 +177,8 @@ def test_one_daily_schedule_and_a_serialized_manual_recovery():
 
 
 @pytest.mark.parametrize("case", ["page", "no_token", "hidden", "symlink", "linked_dir", "empty",
-                                  "private", "unmarked", "mixed"])
+                                  "private", "unmarked", "mixed", "rendered", "relabeled", "spliced",
+                                  "scan_error"])
 def test_deployment_accepts_only_the_standalone_public_page(tmp_path, case):
     site = tmp_path / "paper-site"
     if case == "linked_dir":
@@ -192,10 +193,27 @@ def test_deployment_accepts_only_the_standalone_public_page(tmp_path, case):
     else:
         public = '<span class="badge">PUBLIC · PAPER ONLY</span>'
         private = '<span class="badge priv">PRIVATE · LOCAL BUILD</span>'
-        page.write_text({"empty": "", "unmarked": "unverified", "private": private,
-                         "mixed": public + private}.get(case, public))
+        if case in {"rendered", "relabeled", "spliced"}:
+            # Exercise the real template against a fake deploy, including a
+            # private page whose badge has been replaced or removed.
+            build = [sys.executable, str(ROOT / "scripts" / "make_dashboard.py"),
+                     "--journal-dir", "journal", "--data-dir", "data"]
+            subprocess.run([*build, "--out", str(page)], cwd=tmp_path, check=True)
+            if case != "rendered":
+                local = tmp_path / "private.html"
+                subprocess.run([*build, "--private", "--out", str(local)], cwd=tmp_path, check=True)
+                assert private in local.read_text()
+                prefix = public if case == "relabeled" else page.read_text()
+                page.write_text(prefix + local.read_text().replace(private, ""))
+        else:
+            page.write_text({"empty": "", "unmarked": "unverified", "private": private,
+                             "mixed": public + private}.get(case, public))
     if case == "hidden":
         (site / ".private").write_text("private")
+    if case == "scan_error":
+        grep = tmp_path / "grep"
+        grep.write_text('#!/bin/sh\nif [ "$2" = "-e" ]; then exit 2; fi\nexit 0\n')
+        grep.chmod(0o700)
     fake = tmp_path / "npx"
     fake.write_text('#!/bin/sh\nprintf "%s" "$4" > "$RUNNER_TEMP/deployed"\n')
     fake.chmod(0o700)
@@ -203,9 +221,9 @@ def test_deployment_accepts_only_the_standalone_public_page(tmp_path, case):
                VERCEL_TOKEN="" if case == "no_token" else "dummy")
     result = subprocess.run(["bash", str(ROOT / "scripts" / "deploy_paper_dashboard.sh")],
                             cwd=tmp_path, env=env, capture_output=True, timeout=10)
-    assert (result.returncode == 0) == (case in {"page", "no_token"})
+    assert (result.returncode == 0) == (case in {"page", "rendered", "no_token"})
     deployed = tmp_path / "deployed"
-    if case == "page":
+    if case in {"page", "rendered"}:
         assert deployed.read_text() == str(site)
     else:
         assert not deployed.exists()

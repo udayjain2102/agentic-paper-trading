@@ -78,7 +78,7 @@ SHARED_PAIRS = [("agent", "mean_reversion_real"),
 STAGES = ["idea", "spec", "backtest", "forward", "judged", "retired"]
 _TICKET_LIMIT = 30
 _COST_FALLBACK_BPS = 7.0
-_PRIVATE_FILES = {"agent_memory.md", "agent_memory_archive.md", "decisions.jsonl",
+_PRIVATE_FILES = {"agent_memory.md", "agent_memory_archive.md", "decisions.jsonl", "trades.jsonl",
                   "paper_orders.jsonl", "paper_account.json"}
 
 
@@ -152,6 +152,21 @@ def _shared(a: pd.Series, b: pd.Series) -> dict:
     pair = shared_returns(a, b)
     return {"days": pair["days"], "start": pair["start"], "end": pair["end"],
             "a": pair["left_cum"], "b": pair["right_cum"]}
+
+
+def _comparison_paths(a: pd.Series, b: pd.Series) -> dict:
+    """Only shared dates and compounded portfolio results can reach the chart."""
+    shared = a.index.intersection(b.index)
+    paths = {}
+    for key, dates in (("all", shared), ("30", shared[-30:])):
+        left, right = ((1.0 + s.loc[dates]).cumprod() - 1.0 for s in (a, b))
+        rows = []
+        for day, x, y in zip(dates, left, right):
+            if not all(math.isfinite(v) for v in (x, y, x - y)):
+                raise EvidenceError("returns.csv: non-finite comparison")
+            rows.append([day.date().isoformat(), x, y, *shared_percent(x, y)])
+        paths[key] = rows
+    return paths
 
 
 def _record_dates(eval_dir: Path, stats: dict, data_dir: Path, agent: bool) -> dict:
@@ -714,8 +729,10 @@ def _build(journal: Path, data_dir: Path, bars_path: Path, ledger_path: Path,
         stats_map.setdefault(rid, _empty_stats())
     stats_map["mean_reversion"] = safe("historical", lambda: _record_stats(
         forward_dir / "mean_reversion"), _empty_stats())
-    shared_map = {}
+    shared_map, comparisons = {}, {}
     for a, b in SHARED_PAIRS:
+        comparisons[f"{a}:{b}"] = safe(
+            f"chart:{a}:{b}", lambda: _comparison_paths(stats_map[a]["net"], stats_map[b]["net"]), {})
         shared_map[a, b] = safe(f"shared:{a}:{b}",
                                 lambda: _shared(stats_map[a]["net"], stats_map[b]["net"]),
                                 {"days": 0, "start": None, "end": None, "a": None, "b": None})
@@ -775,7 +792,7 @@ def _build(journal: Path, data_dir: Path, bars_path: Path, ledger_path: Path,
             "lastScored": last_scored, "dataThrough": data_through.isoformat()
             if data_through else None,
             "sessionsBehind": behind, "stale": bool(behind is not None and behind > 2),
-            "shared": shared_disp,
+            "shared": shared_disp, "comparisons": comparisons,
             "pipeline": entries, "ledger": ledger, "activity": activity,
             "actionsUrl": _ACTIONS_URL, "problems": problems}
 
@@ -805,68 +822,12 @@ def _build_private(journal: Path, data_dir: Path, problems: list) -> dict:
 # HTML rendering
 # ---------------------------------------------------------------------------
 
-_CSS = """
-:root{--bg:#171614;--panel:#1e1c18;--line:#34312b;--line2:#3b3832;
---fg:#ece7dc;--sec:#b4aea1;--mut:#b4aea1;--mut2:#aaa395;--dim:#9c968b;
---acc:#e0b46a;--good:#a6d096;--bad:#f08a78;--warn:#f0a35e}
-*{box-sizing:border-box}
-html,body{margin:0;color-scheme:dark}
-[hidden]{display:none!important}
-:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
-button,input,select{font:inherit;color:inherit}
-button,select,summary{cursor:pointer}
-body{background:var(--bg);color:var(--fg);font:14px/1.55 Inter,system-ui,sans-serif;
--webkit-font-smoothing:antialiased}
-.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
-.num{font-variant-numeric:tabular-nums}
-.wrap{max-width:1440px;margin:0 auto;padding:0 40px 64px;overflow-wrap:anywhere}
-header.top{display:flex;align-items:center;gap:28px;padding:22px 40px;
-border-bottom:1px solid var(--line);max-width:1440px;margin:0 auto}
-.brand{font-weight:650;letter-spacing:.16em;font-size:13px;text-transform:uppercase}
-.brand span{color:var(--mut2);font-weight:400;letter-spacing:.1em}
-nav.tabs{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
-.tabbtn{background:none;border:1px solid transparent;color:var(--mut);
-font:600 11px/1 Inter,system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;
-padding:8px 14px;border-radius:4px;cursor:pointer}
-.tabbtn:hover{color:var(--fg)}
-.tabbtn.on{color:var(--acc);border-color:var(--line2)}
-.badge{font:600 10px/1 Inter,system-ui,sans-serif;letter-spacing:.14em;
-text-transform:uppercase;padding:6px 10px;border:1px solid var(--line2);
-border-radius:4px;color:var(--sec)}
-.badge.priv{color:var(--warn);border-color:var(--warn)}
-.stale{max-width:1440px;margin:18px auto 0;padding:0 40px}
-.stale .box{border:1px solid var(--line);border-left:2px solid var(--good);
-border-radius:6px;padding:10px 16px;font-size:12.5px;color:var(--sec)}
-.stale .box.bad{border-left-color:var(--bad);color:var(--fg)}
-.stale b{color:var(--fg);font-weight:600}
-section.panel{background:var(--panel);border:1px solid var(--line);
-border-radius:6px;padding:22px 24px;margin-top:22px}
-.checkpoint{overflow-wrap:anywhere}
-.checkpoint summary{color:var(--mut);cursor:pointer}
-.checkpoint details p{font-size:12.5px;color:var(--sec)}
-.panel.answer{border-left:2px solid var(--acc);display:flex;gap:32px;align-items:center;flex-wrap:wrap}
-.answer-copy{flex:1.15 1 340px;min-width:0}
-.answer-copy .seclabel{color:var(--acc);margin-bottom:9px}
-.answer-copy .checkpoint-date{color:var(--sec);font-size:12px;margin-top:12px}
-.answer p{margin:0;line-height:1.6}
-.answer p+p{margin-top:8px;color:var(--sec);font-size:13px}
-.answer-copy strong{display:block;font-size:clamp(17px,1.45vw,21px);font-weight:550;
-letter-spacing:-.018em;line-height:1.35;margin-bottom:10px;text-wrap:pretty}
-.history{flex:1 1 330px;min-width:0;position:relative}
-.history-top,.axis,.filters{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.history-top{font-size:12px;font-variant-numeric:tabular-nums}
-.history-top output{color:var(--sec)}
-.history button,.filters button,.filters select,.filters input{background:var(--bg);border:1px solid var(--line2);
-padding:7px 11px;font-size:12px;border-radius:4px}
-.history button[aria-pressed=true]{color:var(--acc);border-color:var(--acc)}
-.plot{position:relative;display:block;height:122px;margin:12px 4px 0 0}
-.plot svg{position:absolute;width:100%;height:100%;overflow:visible}
-.plot input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:crosshair;margin:0;touch-action:pan-y}
-.plot:focus-within{outline:1px solid var(--acc);outline-offset:4px}
-.plot text{font:11px Inter,system-ui,sans-serif;fill:var(--mut)}
-.axis{font-size:11px;color:var(--mut2);margin:6px 0 0 44px}
-.filters{justify-content:flex-start;padding:0 0 16px}
-.filters input{width:150px;min-width:0}
+_PRIVATE_CSS = """
+.badge.priv{color:var(--warn);border:1px solid var(--warn)}
+.filters{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:0 0 16px}
+.filters input,.filters button{background:var(--bg);border:1px solid var(--line2);
+  padding:9px 12px;font-size:13px;border-radius:6px;max-width:100%;min-width:0}
+.filters input{width:150px}
 .filters button{color:var(--acc);background:none}
 .filters output{margin-left:auto;color:var(--sec);font-size:12px}
 .tscroll{overflow-x:auto}
@@ -878,84 +839,9 @@ padding:7px 11px;font-size:12px;border-radius:4px}
 .trades td:last-child{min-width:110px;max-width:230px}
 .treason summary{color:var(--acc);font-size:12px}
 .treason div{font-size:12px;line-height:1.5;margin-top:8px}
-.shared tr:hover td{background:#25231e}
 .account-figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:20px}
 .account-figures .bignum{font-size:clamp(22px,2.15vw,31px)}
 .account-figures small{line-height:1.45;font-size:10px;letter-spacing:.1em}
-.behind{margin-top:24px}
-.behind summary{cursor:pointer;color:var(--sec);font-weight:600}
-.seclabel{font-size:11px;letter-spacing:.15em;text-transform:uppercase;
-color:var(--mut2);font-weight:600;margin:0 0 4px}
-.panel .sub{color:var(--mut);font-size:12.5px;margin:0 0 18px}
-.cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:22px}
-@media(max-width:1000px){.cols{grid-template-columns:1fr}}
-.rec{border-top:1px solid var(--line);padding:18px 0}
-.rec:first-of-type{border-top:none;padding-top:6px}
-.rec .top{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap}
-.rec .name{font-weight:600;font-size:15px}
-.rec .name small{display:block;color:var(--mut);font-weight:400;font-size:12px;margin-top:2px}
-.rec .stats{color:var(--mut);font-size:12px;margin-top:6px}
-.right{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
-.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;
-border-radius:4px;font-size:10.5px;font-weight:600;letter-spacing:.1em;
-text-transform:uppercase;border:1px solid var(--line2);color:var(--mut);white-space:nowrap}
-.chip.met{color:var(--good);border-color:rgba(166,208,150,.4)}
-.chip.short{color:var(--bad);border-color:rgba(240,138,120,.4)}
-.chip.unk{color:var(--mut2)}
-.chip.await{color:var(--acc);border-color:rgba(224,180,106,.45)}
-.chip.locked,.crit.locked{color:var(--bad);border-color:var(--bad)}
-.chip.noscore{color:var(--warn);border-color:rgba(240,163,94,.45)}
-.chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(194px,100%),1fr));gap:8px;margin-top:12px}
-.crit{display:inline-flex;flex-direction:column;gap:2px;padding:6px 10px;
-border:1px solid var(--line2);border-radius:4px;background:var(--bg);
-font-size:12px;min-width:0}
-.crit .k{color:var(--mut2);font-size:10.5px;letter-spacing:.08em;
-text-transform:uppercase;font-weight:600}
-.crit .v{color:var(--fg);font-size:13px;font-variant-numeric:tabular-nums;margin-top:auto}
-.crit.met{border-color:rgba(166,208,150,.45)}
-.crit.short{border-color:rgba(240,138,120,.45)}
-.crit .verdict{font-size:11px;font-weight:600;letter-spacing:.04em}
-.crit.locked .verdict{color:var(--bad)}
-.crit.met .verdict{color:var(--good)}
-.crit.short .verdict{color:var(--bad)}
-.meter{position:relative;height:14px;margin-top:14px;
-background:var(--bg);border:1px solid var(--line);border-radius:4px;overflow:hidden}
-.meter .solid{position:absolute;left:0;top:0;bottom:0;background:var(--acc);opacity:.85}
-.meter .proj{position:absolute;top:0;bottom:0;
-background:repeating-linear-gradient(45deg,rgba(224,180,106,.35) 0 4px,transparent 4px 8px)}
-.meter .tick{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--fg)}
-.meterlbl{display:flex;justify-content:space-between;color:var(--mut2);
-font-size:10.5px;margin-top:5px;letter-spacing:.06em}
-.shared{width:100%;border-collapse:collapse;margin-top:8px;font-size:12.5px}
-.shared td,.shared th{padding:7px 10px;border-bottom:1px solid var(--line);
-text-align:left;color:var(--sec)}
-.shared th{color:var(--mut2);font-size:10px;letter-spacing:.13em;
-text-transform:uppercase;font-weight:600}
-.shared td.num,.shared th.num{text-align:right;font-variant-numeric:tabular-nums}
-.pipe{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
-@media(max-width:1100px){.pipe{grid-template-columns:repeat(3,1fr)}}
-.stage{min-width:0}
-.stage .sl{font-size:10px;letter-spacing:.14em;text-transform:uppercase;
-color:var(--mut2);font-weight:600;margin-bottom:8px}
-.card{background:var(--bg);border:1px solid var(--line);border-radius:6px;
-padding:10px 12px;margin-bottom:8px}
-.card .cid{font-weight:600;font-size:12.5px;overflow-wrap:anywhere}
-.card .cmeta{color:var(--mut2);font-size:10.5px;margin-top:5px;line-height:1.5;
-word-break:break-all;overflow-wrap:anywhere}
-.card .cev{color:var(--dim);font-size:10px;margin-top:5px;font-family:ui-monospace,Menlo,monospace}
-.bignum{font-size:34px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1}
-.bignum small{display:block;font-size:11px;color:var(--mut2);font-weight:500;
-letter-spacing:.12em;text-transform:uppercase;margin-top:6px}
-.ledgerrow{display:flex;gap:34px;margin-top:10px;flex-wrap:wrap}
-.act{list-style:none;margin:0;padding:0}
-.act li{display:flex;gap:16px;padding:9px 0;border-bottom:1px solid var(--line);
-font-size:12.5px;color:var(--sec)}
-.act li:last-child{border-bottom:none}
-.act .d{color:var(--mut2);font-variant-numeric:tabular-nums;white-space:nowrap;min-width:86px}
-.foot{margin-top:26px;padding-top:16px;border-top:1px solid var(--line);
-color:var(--dim);font-size:11.5px;line-height:1.7}
-.foot b{color:var(--mut2);font-weight:600}
-.empty{color:var(--dim);font-size:12.5px;padding:14px 0}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
 @media(max-width:1100px){.grid3{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:760px){.grid3{grid-template-columns:1fr}}
@@ -983,52 +869,46 @@ word-break:break-all;line-height:1.6}
 .occur{display:flex;align-items:center;gap:10px;padding:9px 0;flex-wrap:wrap;
 border-bottom:1px solid var(--line);font-size:12.5px}
 .occur .t{color:var(--mut2);font-variant-numeric:tabular-nums;white-space:nowrap}
-.probs{margin-top:18px;color:var(--warn);font-size:11px}
-.probs div{margin-top:3px}
 .tcard,.grid3,.kv .v{min-width:0}
-.tcard .ttop,.meterlbl{flex-wrap:wrap}
+.tcard .ttop{flex-wrap:wrap}
 .inputs,.ev{font-size:11px}
+
 @media(max-width:980px){
- header.top{gap:14px;flex-wrap:wrap}
- .wrap,header.top,.stale{padding-left:22px;padding-right:22px}
- .brand span{display:none}
- .panel.answer{gap:20px}
  .account-figures{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media(max-width:760px){
- .wrap,header.top,.stale{padding-left:14px;padding-right:14px}
- header.top{gap:12px;padding-block:15px}
- header.top .badge{margin-left:auto;font-size:9.5px}
- nav.tabs:has(button+button){order:3;width:100%;justify-content:space-between}
- .tabbtn{padding:10px 7px;font-size:10px;letter-spacing:.08em}
- section.panel{padding:16px;margin-top:15px}
- .panel.answer{display:block}
- .history{border-top:1px solid var(--line2);padding-top:14px;margin-top:15px}
- .rec .top{gap:10px}
- .right{flex-direction:row;align-items:center;flex-wrap:wrap}
- .meterlbl{letter-spacing:0;gap:4px}
- .account-figures,.pipe,.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .account-figures,.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  .filters input,.filters select{width:100%;min-width:0}
  .filters output{grid-column:1/-1;margin-left:0}
  .tscroll table{margin-top:0}
- .table-wrap{overflow-x:auto}
- .table-wrap table{min-width:530px}
  .account-figures{gap:16px 10px}
- .bignum{font-size:25px}
- .act li{flex-wrap:wrap;gap:4px}
- .chip{white-space:normal}
 }
-@media(max-width:410px){
- nav.tabs:not(:has(button+button)){display:none}
- .tabbtn{font-size:10px;padding-inline:5px;letter-spacing:.04em}
- .meterlbl{font-size:10px}
- .right .mono{font-size:11px}
- .account-figures .bignum{font-size:19px}
+@media(max-width:600px){
+ .tabs{display:grid;grid-template-columns:auto auto auto;gap:0 8px}
+ .tabs .tabbtn{text-align:left}
 }
-@media(pointer:coarse){
- .tabbtn,.history button,.filters :is(input,button,select),summary{min-height:44px}
- .filters input,.filters select{font-size:16px}
-}
+@media(max-width:410px){.account-figures .bignum{font-size:19px}}
+@media(pointer:coarse){.filters input{min-height:44px;font-size:16px}}
+"""
+
+_PRIVATE_FILTERS = """
+document.querySelectorAll('.filters').forEach(group => {
+  const symbol=group.querySelector('input'), [record,kind]=group.querySelectorAll('select');
+  const rows=Array.from(group.nextElementSibling.querySelectorAll('[data-symbol]'));
+  function filter() {
+    const prefix=symbol.value.trim().toUpperCase();
+    let count=0;
+    for(const row of rows){
+      const d=row.dataset;
+      row.hidden=!d.symbol.startsWith(prefix)||(record.value && record.value!==d.record)
+                 ||(kind.value && kind.value!==d.kind);
+      if(!row.hidden)count++;
+    }
+    group.querySelector('output').textContent=count ? count+' of '+rows.length : 'No matches';
+  }
+  group.oninput=filter;
+  group.querySelector('button').onclick=()=>{symbol.value=record.value=kind.value='';filter()};
+});
 """
 
 
@@ -1078,7 +958,7 @@ def _render_records(records: list) -> str:
         judge = r["judge"]
         right = ""
         if r["settled"]:
-            right = f'<div class="right">{_chip("SEE CHECKPOINT ABOVE", "unk")}</div>'
+            right = f'<div class="right">{_chip("SEE DECISION BRIEF", "unk")}</div>'
         elif r["locked"]:
             right = f'<div class="right">{_chip("CAN NO LONGER PASS", "locked")}</div>'
         elif judge:
@@ -1098,7 +978,7 @@ def _render_records(records: list) -> str:
                          f'{st["end"]}</span>' if st["end"] else ""))
         if r["issue"]:
             stats_line += f'<br>Incomplete preview · {_esc(r["issue"])}'
-        crits = "".join(_crit_chip(c) for c in r["criteria"])
+        crits = "".join(_crit_chip(c) for c in r["criteria"]) if st["days"] else ""
         out.append(f'''<div class="rec">
   <div class="top"><div class="name">{_esc(r["label"])}
     <small title="{_esc(r["basis"])}">{_esc(r["note"])}</small></div>{right}</div>
@@ -1120,9 +1000,9 @@ def _render_shared(shared: list) -> str:
         rows.append(
             f'<tr><td>{_esc(_PAIR_LABEL.get(s["a"], s["a"]))} vs '
             f'{_esc(_PAIR_LABEL.get(s["b"], s["b"]))}{window}</td>'
-            f'<td class="num">{s["days"]}d</td>'
-            f'<td class="num">{_tint(a)}</td>'
-            f'<td class="num">{_tint(b)}</td></tr>')
+            f'<td class="num" data-label="Days">{s["days"]}</td>'
+            f'<td class="num" data-label="First">{_tint(a)}</td>'
+            f'<td class="num" data-label="Second">{_tint(b)}</td></tr>')
     if not rows:
         return ""
     return (f'<div style="margin-top:20px"><div class="seclabel">Head-to-head, '
@@ -1387,9 +1267,9 @@ def _render_memory(memory: dict) -> str:
 
 def _stale_banner(d: dict) -> str:
     if not d["lastScored"] and not d["dataThrough"]:
-        return ('<div class="stale"><div class="box">'
+        return ('<div class="stale"><div class="box bad">'
                 'No scored days or price data found.</div></div>')
-    cls = "box bad" if d["stale"] else "box"
+    cls = "box bad" if d["stale"] or not d["lastScored"] or not d["dataThrough"] else "box"
     behind = (f'{d["sessionsBehind"]} weekday session{"s" if d["sessionsBehind"] != 1 else ""} behind today'
               if d["sessionsBehind"] is not None else "freshness unknown")
     return (f'<div class="stale"><div class="{cls}">'
@@ -1421,133 +1301,147 @@ def _render_checkpoints(views: list[dict]) -> str:
     return "".join(out)
 
 
+def _plot(label: str) -> str:
+    return f'''<div class="plot">
+      <svg role="img" aria-label="{label}"></svg>
+      <input type="range" min="0" step="1" aria-label="{label} by scored date">
+    </div><output class="readout"></output>'''
+
+
 def _history(rows: list) -> str:
-    """Only dated, compounded rule returns and drawdowns enter the public chart."""
     if len(rows) < 2:
-        return ""
+        return '<p class="empty">The chart needs two scored days.</p>'
     points = [[day, net, dd, percent(net), percent(dd, MAX_DRAWDOWN)] for day, net, dd in rows]
     payload = _esc(json.dumps(points, allow_nan=False, separators=(",", ":")))
     return f'''<div class="history" data-points="{payload}" data-limit="{MAX_DRAWDOWN}">
-      <div class="history-top"><div role="group" aria-label="Rule chart">
+      <div class="chart-top"><div class="switch" role="group" aria-label="Rule chart">
         <button type="button" aria-pressed="true">Drawdown</button>
         <button type="button" aria-pressed="false">Net return</button>
-      </div><output></output></div>
-      <div class="plot"><svg role="img" aria-label="Rule history"></svg>
-        <input type="range" min="0" max="{len(rows)-1}" aria-label="Scored date"></div>
-      <div class="axis"><span>{rows[0][0]}</span><span>{rows[-1][0]}</span></div>
+      </div><span>{_esc(rows[0][0])} to {_esc(rows[-1][0])}</span></div>
+      {_plot("Rule history")}
     </div>'''
 
 
-_SCRIPT = """
-document.querySelectorAll('.tabbtn').forEach(button => {
-  button.setAttribute('aria-pressed',button.classList.contains('on'));
-  button.onclick = () => {
-    document.querySelectorAll('.tabbtn').forEach(other => {
-      other.classList.toggle('on',other===button);
-      other.setAttribute('aria-pressed',other===button);
-    });
-    document.querySelectorAll('.page').forEach(page => page.hidden=page.id!=='page-'+button.dataset.tab);
-  };
-});
-document.querySelectorAll('.filters').forEach(group => {
-  const symbol=group.querySelector('input'), [record,kind]=group.querySelectorAll('select');
-  const rows=Array.from(group.nextElementSibling.querySelectorAll('[data-symbol]'));
-  function filter() {
-    const prefix=symbol.value.trim().toUpperCase();
-    let count=0;
-    for(const row of rows){
-      const d=row.dataset;
-      row.hidden=!d.symbol.startsWith(prefix)||(record.value && record.value!==d.record)
-                 ||(kind.value && kind.value!==d.kind);
-      if(!row.hidden)count++;
+def _requirements(rule: dict) -> str:
+    """Use the evaluator's status and precision, including near the cutoff."""
+    if not rule["criteria"] or not rule["stats"]["days"]:
+        return ""
+    labels = {
+        "maxdd": ("Worst drawdown", f"Limit of {abs(MAX_DRAWDOWN):.2%}"),
+        "sharpe_ci_lower": ("Sharpe lower bound", "Above zero at 95% confidence"),
+        "days": ("Scored days", f'At least {rule["required_days"]}'),
+        "cum": ("Net return", "Above zero after costs"),
     }
-    group.querySelector('output').textContent=count ? count+' of '+rows.length : 'No matches';
-  }
-  group.oninput=filter;
-  group.querySelector('button').onclick=()=>{symbol.value=record.value=kind.value='';filter()};
-});
-document.querySelectorAll('.history').forEach(box => {
-  const rows=JSON.parse(box.dataset.points), limit=Number(box.dataset.limit);
-  const svg=box.querySelector('svg'), input=box.querySelector('input'), out=box.querySelector('output');
-  const buttons=box.querySelectorAll('button');
-  let metric=2, active=0;
-  function draw(){
-    const w=svg.clientWidth-5,h=svg.clientHeight-8;
-    if(w<80)return;
-    const values=rows.map(r=>r[metric]), risk=metric===2;
-    const hi=Math.max(0,...values),lo=Math.min(risk?limit:0,...values);
-    const x=i=>44+(w-44)*i/(rows.length-1);
-    const y=v=>4+(hi-v)/(hi-lo||1)*h;
-    svg.replaceChildren();
-    function mark(type,attrs,label=''){
-      const node=document.createElementNS(svg.namespaceURI,type);
-      Object.entries(attrs).forEach(([k,v])=>node.setAttribute(k,v));
-      node.textContent=label;svg.append(node);return node;
-    }
-    const color=risk?'var(--bad)':'var(--acc)';
-    for(const value of new Set([hi,(hi+lo)/2,lo])){
-      mark('line',{x1:44,x2:w,y1:y(value),y2:y(value),stroke:'var(--line2)'});
-      mark('text',{x:38,y:y(value)+4,'text-anchor':'end'},(100*value).toFixed(1)+'%');
-    }
-    if(risk)mark('line',{x1:44,x2:w,y1:y(limit),y2:y(limit),stroke:color,'stroke-dasharray':'4 4'});
-    mark('polyline',{points:values.map((v,i)=>x(i)+','+y(v)).join(' '),fill:'none',
-                     stroke:color,'stroke-width':1.9,'stroke-linejoin':'round'});
-    const guide=mark('line',{y1:4,y2:h+4,stroke:'var(--mut2)','stroke-dasharray':'2 4'});
-    const spot=mark('circle',{r:4,fill:color,stroke:'var(--panel)'});
-    const worst=values.indexOf(lo);
-    function show(i){
-      input.value=i;
-      guide.setAttribute('x1',x(i));guide.setAttribute('x2',x(i));
-      spot.setAttribute('cx',x(i));spot.setAttribute('cy',y(values[i]));
-      out.textContent=(risk&&i===worst&&lo<0?'Worst · ':'')+rows[i][0]+' · '+rows[i][metric+2];
-      input.setAttribute('aria-valuetext',out.textContent);
-    }
-    svg.setAttribute('aria-label',risk?'Rule drawdown by scored day. Dashed line marks the '+Math.abs(limit*100)+'% limit.':'Cumulative net return by scored day.');
-    input.oninput=()=>show(active=Number(input.value));
-    const index=e=>Math.max(0,Math.min(rows.length-1,Math.round((e.clientX-svg.getBoundingClientRect().left-44)/(w-44)*(rows.length-1))));
-    input.onpointermove=e=>show(index(e));
-    input.onclick=e=>{if(e.detail)show(active=index(e))};
-    input.onpointerleave=()=>show(active);
-    show(active);
-  }
-  function select(i){
-    metric=2-i;
-    active=i?rows.length-1:rows.reduce((a,r,j)=>r[2]<rows[a][2]?j:a,0);
-    buttons.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
-    draw();
-  }
-  buttons.forEach((b,i)=>b.onclick=()=>select(i));
-  select(0);new ResizeObserver(draw).observe(svg);
-});
-"""
+    lines = {c["key"]: c for c in rule["criteria"]}
+    rows = []
+    for key, (name, target) in labels.items():
+        check = lines[key]
+        if check["atRisk"]:
+            status, icon, color = "At risk", "!", "bad"
+            target = check["reason"]
+        elif check["ok"]:
+            status, icon, color = "On track", "✓", "good"
+        elif check["value"] == "n/a" or key == "days":
+            status, icon, color = "Pending", "◷", "waiting"
+        else:
+            status, icon, color = "Limit breached" if check["locked"] else "Behind", "−", "bad"
+        rows.append(f'''<li class="{color}">
+          <span class="signal" aria-label="{status}" role="img">{icon}</span>
+          <span>{name}<small>{_esc(target)}</small></span><strong>{_esc(check["value"])}</strong>
+        </li>''')
+    return f'''<aside class="requirements">
+      <div class="chart-top"><h2>{rule["judge"]:%B} criteria</h2><span>All required</span></div>
+      <ul>{"".join(rows)}</ul></aside>'''
+
+
+def _brief(d: dict) -> str:
+    rule = next((r for r in d["records"] if r["id"] == RULE), None)
+    if not rule:
+        return ""
+    stats = rule["stats"]
+    due = rule["judge"]
+    if rule["settled"]:
+        title = "Current rule performance"
+    elif d["today"] >= due.isoformat():
+        title = "Rule checkpoint due"
+    elif rule["locked"]:
+        title = "Drawdown crossed the limit."
+    elif stats["days"]:
+        title = "The rule is still under review."
+    else:
+        title = "Waiting for scored days."
+    date_label = f'<time>{_esc(stats["end"])}</time>' if stats["end"] else ""
+    headline, sep, tail = d["answer"].partition(" Over the ")
+    more = (sep + tail).strip()
+    benchmark = f'<p>{_esc(d["benchmark"])}</p>' if d["benchmark"] else ""
+    issue = f'<p class="probs">Incomplete preview · {_esc(rule["issue"])}</p>' if rule["issue"] else ""
+    policy = ""
+    if d["today"] < due.isoformat() and not rule["settled"]:
+        policy = f'''<div class="policy">
+          <div><b>Verdict pending</b><small>First scheduled run on or after {due:%d %b %Y}</small></div>
+          <span>A failed rule calls for stopping collection. March becomes unavailable if a required record ends.</span>
+        </div>'''
+    return f'''<section class="panel answer">
+      <div class="eyebrow">Mean reversion · Preview{date_label}</div>
+      <h1>{title}</h1><p class="lead">{_esc(headline)}</p>{issue}
+      <div class="brief-layout">{_history(d["history"])}{_requirements(rule)}</div>
+      {policy}
+    </section>
+    <div class="context">{f"<p>{_esc(more)}</p>" if more else ""}{benchmark}</div>'''
+
+
+def _compare(d: dict) -> str:
+    payload = _esc(json.dumps(d.get("comparisons", {}), allow_nan=False, separators=(",", ":")))
+    warnings = "".join(
+        f'<p class="probs">Incomplete preview · {_esc(_PAIR_LABEL[r["id"]])} · {_esc(r["issue"])}</p>'
+        for r in d["records"] if r["id"] in _PAIR_LABEL and r["issue"])
+
+    def picker(which, selected):
+        options = "".join(f'<option value="{name}"{" selected" if name == selected else ""}>{_PAIR_LABEL[name]}</option>'
+                          for name in (RULE, "agent", "agent_ctx"))
+        return f'<select aria-label="{which} strategy">{options}</select>'
+
+    return f'''<section class="panel compare" data-pairs="{payload}">
+      <div class="eyebrow">Shared days · Preview</div>
+      <div class="chart-top">
+        <h1>Compare strategies</h1>
+        <div class="switch" role="group" aria-label="Comparison window">
+          <button type="button" aria-pressed="true">All shared days</button>
+          <button type="button" aria-pressed="false">Last 30</button>
+        </div>
+      </div>
+      {warnings}
+      <div class="pickers">
+        {picker("First", RULE)}<span>vs</span>{picker("Second", "agent")}
+        <span class="period"></span>
+      </div>
+      <div class="summary" aria-live="polite"></div>
+      {_plot("Shared net returns")}
+      <p class="caption">Both returns start from the same capital and compound only on dates both records scored.</p>
+    </section>
+    <section class="panel"><h2>Full comparison</h2>{_render_shared(d.get("shared", []))}</section>'''
 
 
 def render(d: dict, private: dict | None) -> str:
+    css = Path(__file__).with_name("dashboard.css").read_text(encoding="utf-8")
+    script = Path(__file__).with_name("dashboard.js").read_text(encoding="utf-8")
     badge = ('<span class="badge priv">PRIVATE · LOCAL BUILD</span>'
              if private else '<span class="badge">PUBLIC · PAPER ONLY</span>')
-    tabs = ['<button class="tabbtn on" data-tab="overview">Overview</button>']
+    tabs = ['<button class="tabbtn on" data-tab="overview">Decision brief</button>',
+            '<button class="tabbtn" data-tab="compare">Compare</button>',
+            '<button class="tabbtn" data-tab="records">Records</button>']
     if private:
+        css += _PRIVATE_CSS
+        script += _PRIVATE_FILTERS
         tabs.append('<button class="tabbtn" data-tab="tickets">Tickets</button>')
         tabs.append('<button class="tabbtn" data-tab="trades">Trade details</button>')
-    benchmark = f'<p>{_esc(d["benchmark"])}</p>' if d["benchmark"] else ""
-    headline, _, rest = d["answer"].partition(" Over the ")
-    decision = ("<strong>" + _esc(headline) + "</strong>Over the " + _esc(rest)
-                if rest else _esc(d["answer"]))
-    due = (f'<div class="checkpoint-date">Rule checkpoint · {JUDGE_DATES[RULE]:%d %b %Y}</div>'
-           if d["today"] < str(JUDGE_DATES[RULE]) else "")
-    overview = f'''
-{_render_checkpoints(d["checkpoints"])}
-<section class="panel answer">
-  <div class="answer-copy"><div class="seclabel">Current progress · Preview</div>
-    <p>{decision}</p>{benchmark}{due}</div>
-  {_history(d.get("history", []))}
-</section>
-<section class="panel"><div class="seclabel">Paper-trading records</div>
+    records = f'''
+<section class="panel"><div class="eyebrow">Forward records · Preview</div>
+  <h1>Paper-trading records</h1>
   <p class="sub">The passing requirements were set before these results. Checks marked
   “on track” or “behind” can still change. Weekday projections assume on-time collection.
   A delayed first run can add days.</p>
-  {_render_records(d["records"])}
-  {_render_shared(d.get("shared", []))}</section>
+  {_render_records(d["records"])}</section>
 <details class="behind"><summary>Behind the scenes</summary>
 <div class="cols">
   <section class="panel"><div class="seclabel">Hypothesis pipeline</div>
@@ -1569,12 +1463,7 @@ def render(d: dict, private: dict | None) -> str:
   the projected minimum exclusion rate.<br>
   <a href="{_esc(d["actionsUrl"])}" style="color:var(--acc)">Run &amp; cancel history on GitHub Actions</a>
 </div>
-</details>
-<div class="foot">
-  Numbers reproduced from journal/forward returns and rhagent.evaluate_robust ·
-  paper trading only · not investment advice.
-  {'Private build: includes agent memory, decision reasons and paper orders.' if private else ''}
-</div>'''
+</details>'''
     tickets_page = trades_page = ""
     if private:
         tickets_page = f'''
@@ -1603,24 +1492,31 @@ def render(d: dict, private: dict | None) -> str:
     if d["problems"]:
         probs = ('<div class="probs">' + "".join(
             f"<div>could not build {escape(p)}</div>" for p in d["problems"]) + "</div>")
-    pages = (f'<div class="page" id="page-overview">{overview}{probs}</div>'
+    pages = (f'<div class="page" id="page-overview">{_render_checkpoints(d["checkpoints"])}{_brief(d)}</div>'
+             f'<div class="page" id="page-compare" hidden>{_compare(d)}</div>'
+             f'<div class="page" id="page-records" hidden>{records}</div>'
              + (f'<div class="page" id="page-tickets" hidden>{tickets_page}</div>'
                 f'<div class="page" id="page-trades" hidden>{trades_page}</div>'
                 if private else ""))
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rhagent · forward paper record</title>
-<style>{_CSS}</style></head>
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Paper desk · rhagent</title>
+<style>{css}</style></head>
 <body>
 <header class="top">
-  <div class="brand">rhagent<span> / forward paper record</span></div>
-  <nav class="tabs">{"".join(tabs)}</nav>
+  <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Paper desk</div>
+  <nav class="tabs" aria-label="Dashboard">{"".join(tabs)}</nav>
   {badge}
 </header>
 {_stale_banner(d)}
-<main class="wrap">{pages}</main>
-<script>{_SCRIPT}</script>
+<main class="wrap">{probs}{pages}
+  <footer class="foot">rhagent · Paper trading only · Not investment advice.
+  {'Private build includes agent memory, decision reasons and paper orders.' if private else ''}</footer>
+</main>
+<script>{script}</script>
 </body></html>'''
 
 

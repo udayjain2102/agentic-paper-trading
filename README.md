@@ -156,9 +156,22 @@ evidence blocks the affected judgment. Later backfills cannot replace it.
 
 ## Dashboard
 
-[See the public preview and design references](docs/dashboard-options.md).
-Switch between net return and drawdown to compare performance with the
-three percent limit. Both views use the same starting capital as the verdict.
+[Open the public dashboard](https://trading-dashboard-five-pied.vercel.app/)
+or [read the guide](docs/dashboard-options.md).
+
+- **Decision brief** shows the rule's status, its four requirements and the
+  next checkpoint. Switch between drawdown and net return and move across
+  the plot with the pointer or arrow keys. The 3% limit applies to drawdown.
+  Saved checkpoint reports stay separate from the changing preview.
+- **Compare** plots two strategies on dates both scored. Choosing **Last 30**
+  starts each series over on the last 30 shared dates, or all shared dates
+  when fewer are available. The table retains the full comparison.
+- **Records** keeps the progress bars and individual checks for all four
+  records. Open **Behind the scenes** for the hypothesis pipeline, ledger,
+  activity log, excluded-day calculation and GitHub Actions history.
+
+The banner shows the last scored session and the latest cached price date.
+An amber dot flags missing dates or prices more than two weekdays behind.
 
 Build a public page from the fetched Git history in an empty output directory.
 
@@ -171,29 +184,19 @@ and public experiment summaries. It excludes account, order, decision and
 memory files. The workflow deploys only the generated HTML.
 
 ```bash
-# Local only. Includes trade filters, decision and order tickets,
-# agent memory/lessons). Never wire --private into CI.
+# Local only. Never pass --private in the deployment workflow.
 .venv/bin/python scripts/make_dashboard.py --private
 ```
 
-Private builds default to `state/private.html`, readable only by the owner.
+Private builds add **Tickets** and **Trade details** with searchable simulated
+trades, account figures, orders, decision reasons and agent memory. They
+default to `state/private.html`, readable only by the owner.
 Keep custom `--out` files outside the public `site/` directory. Inside the
 repository the private path must be untracked and ignored by Git.
 
-What the Overview tab shows:
-
-- A staleness banner: last scored session, the latest bar in the price cache,
-  and how many weekday sessions behind today that is (red past 2).
-- A plain-language answer at the top of the Overview gives the mean-reversion
-  rule’s verdict or judgment date and compares it with the AI agent on the
-  days both were scored. When cached SPY prices are available, it also compares
-  the rule’s after-cost return with S&P 500 buy-and-hold over its scored window.
-- The four paper-trading records show scored-day progress and returns on shared
-  days. Criteria say “on track,” “behind,” or “can’t pass.” A record that can
-  no longer meet a requirement shows “Can no longer pass” and the reason.
-- The collapsed **Behind the scenes** section contains the hypothesis pipeline
-  from `bars.yaml`, the experiments ledger summary, the activity log, how skipped
-  days are counted, and the link to GitHub Actions run and cancellation history.
+The dashboard controls what appears on the site. Access to the underlying
+paper records depends separately on the repository's visibility. Keep real
+account information and credentials out of the paper records.
 
 ## Safety
 
