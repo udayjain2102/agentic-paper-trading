@@ -1,5 +1,6 @@
 """Stage B word-count model -- synthetic data, no network."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 
 pytest.importorskip("sklearn")  # experiment-only dep; CI's requirements.txt lacks it
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments"))
+import ledger  # noqa: E402
 import text_signal_b as b  # noqa: E402
 
 from rhagent import text_signal as ts  # noqa: E402
@@ -74,3 +76,101 @@ def test_daily_series_counts_both_fees():
                        "label_end": [days[14]]}, index=["f1"])
     net = b.daily_series(df, pd.Series({"f1": 0.9}), 0.5, bars)
     assert net.sum() == pytest.approx(-0.0014, abs=1e-12)
+
+
+def _ledger_with_validation(tmp_path, config: dict) -> Path:
+    led = tmp_path / "results.jsonl"
+    led.write_text(json.dumps({
+        "experiment": "text_signal_b", "variant": "b.validation",
+        "config": config}) + "\n")
+    return led
+
+
+def _holdout_with_load_spy(monkeypatch, tmp_path, config):
+    """Point the ledger at tmp_path and make _load explode if reached."""
+    monkeypatch.setattr(ledger, "LEDGER",
+                        _ledger_with_validation(tmp_path, config))
+    reached = []
+
+    def _boom(*a, **k):
+        reached.append(True)
+        raise RuntimeError("_load reached")
+
+    monkeypatch.setattr(b, "_load", _boom)
+    return reached
+
+
+def test_holdout_refuses_without_tightened_key(tmp_path, monkeypatch):
+    # Old weak-rule rows have no config["tightened"]: must refuse before
+    # any holdout label is computed (_load must not run).
+    reached = _holdout_with_load_spy(
+        monkeypatch, tmp_path, {"C": 1.0, "max_features": 20_000})
+    with pytest.raises(SystemExit, match="tightened"):
+        b.main(["--holdout"])
+    assert not reached
+
+
+def test_holdout_refuses_on_tightened_fail(tmp_path, monkeypatch):
+    reached = _holdout_with_load_spy(
+        monkeypatch, tmp_path,
+        {"C": 1.0, "max_features": 20_000,
+         "tightened": {"passed": False}})
+    with pytest.raises(SystemExit, match="tightened"):
+        b.main(["--holdout"])
+    assert not reached
+
+
+def test_holdout_gate_passes_only_on_tightened_pass(tmp_path, monkeypatch):
+    # With tightened.passed is True the gate lets the run through to _load
+    # (which we stub to prove it was reached; the real one is never called).
+    reached = _holdout_with_load_spy(
+        monkeypatch, tmp_path,
+        {"C": 1.0, "max_features": 20_000,
+         "tightened": {"passed": True}})
+    with pytest.raises(RuntimeError, match="_load reached"):
+        b.main(["--holdout"])
+    assert reached
+
+
+def _holdout_with_rows(tmp_path, monkeypatch, configs: list[dict]):
+    """Ledger with one b.validation row per config, in order."""
+    led = tmp_path / "results.jsonl"
+    led.write_text("".join(json.dumps({
+        "experiment": "text_signal_b", "variant": "b.validation",
+        "config": c}) + "\n" for c in configs))
+    monkeypatch.setattr(ledger, "LEDGER", led)
+    reached = []
+
+    def _boom(*a, **k):
+        reached.append(True)
+        raise RuntimeError("_load reached")
+
+    monkeypatch.setattr(b, "_load", _boom)
+    return reached
+
+
+def test_holdout_uses_last_validation_row(tmp_path, monkeypatch):
+    # A passing row followed by a failing row must refuse: only the LAST
+    # b.validation row counts.
+    reached = _holdout_with_rows(monkeypatch=monkeypatch, tmp_path=tmp_path,
+                                 configs=[
+        {"C": 1.0, "max_features": 20_000,
+         "tightened": {"passed": True}},
+        {"C": 1.0, "max_features": 20_000,
+         "tightened": {"passed": False}}])
+    with pytest.raises(SystemExit, match="tightened"):
+        b.main(["--holdout"])
+    assert not reached
+
+
+@pytest.mark.parametrize("truthy", [1, "yes"])
+def test_holdout_refuses_truthy_nonbool_passed(tmp_path, monkeypatch, truthy):
+    # config["tightened"]["passed"] must be the boolean True; 1 and "yes"
+    # are truthy but must refuse.
+    reached = _holdout_with_load_spy(
+        monkeypatch, tmp_path,
+        {"C": 1.0, "max_features": 20_000,
+         "tightened": {"passed": truthy}})
+    with pytest.raises(SystemExit, match="tightened"):
+        b.main(["--holdout"])
+    assert not reached
