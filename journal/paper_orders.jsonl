@@ -1454,3 +1454,12 @@
 {"event": "order_rejected", "notional_usd": 250, "reason": "Max orders per run reached (5).", "side": "buy", "symbol": "NKE", "ts": "2026-12-21T20:23:05.209921+00:00"}
 {"event": "order_rejected", "notional_usd": 250, "reason": "Max orders per run reached (5).", "side": "buy", "symbol": "PFE", "ts": "2026-12-21T20:23:05.210917+00:00"}
 {"event": "paper_run_end", "n_accepted": 5, "n_orders": 10, "ts": "2026-12-21T20:23:05.211871+00:00"}
+{"broker_order_id": "mock-cf56041570aa40bd9a1eb7fc482064c5", "cash_after_usd": 4420.051866473362, "event": "order_placed", "event_id": "15b43073e1284667a6a80304f49c144b", "notional_usd": 250, "previous_event_id": "fed1a59bba5845ceb16ebfe42092360e", "price": 327.55999755859375, "realized_after_usd": 0.0, "session": "2026-12-21", "side": "buy", "status": "filled", "symbol": "HD", "ts": "2026-12-22T18:06:44.312744+00:00"}
+{"broker_order_id": "mock-7566fc1ae96342209b76e60aaa90530e", "cash_after_usd": 4170.051866473362, "event": "order_placed", "event_id": "d4bed7a4b2de4f89a05718d08804600a", "notional_usd": 250, "previous_event_id": "15b43073e1284667a6a80304f49c144b", "price": 254.42999267578125, "realized_after_usd": 0.0, "session": "2026-12-21", "side": "buy", "status": "filled", "symbol": "JNJ", "ts": "2026-12-22T18:06:44.321722+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "KO", "ts": "2026-12-22T18:06:44.331689+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "LLY", "ts": "2026-12-22T18:06:44.332667+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "LOW", "ts": "2026-12-22T18:06:44.333588+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "MRK", "ts": "2026-12-22T18:06:44.334515+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "NKE", "ts": "2026-12-22T18:06:44.335388+00:00"}
+{"event": "order_rejected", "notional_usd": 250, "reason": "Max new positions per run reached (2).", "side": "buy", "symbol": "PFE", "ts": "2026-12-22T18:06:44.336300+00:00"}
+{"event": "paper_run_end", "n_accepted": 2, "n_orders": 8, "ts": "2026-12-22T18:06:44.337145+00:00"}

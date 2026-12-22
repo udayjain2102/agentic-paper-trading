@@ -11218,3 +11218,68 @@
 {"date": "2026-12-18", "symbol": "VZ", "target": 1.0, "reason": "agent: Strong relative momentum and market breadth support holding long.", "status": "ok"}
 {"date": "2026-12-18", "symbol": "WFC", "target": 1.0, "reason": "agent: Positive 5d momentum; strong market; rank 21/65 supports long.", "status": "ok"}
 {"date": "2026-12-18", "symbol": "WMT", "target": 0.0, "reason": "agent: Strong SPY and breadth make short risky; weak rank precludes long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "AAPL", "target": 0.0, "reason": "agent: Cover short; positive 5d momentum vs market rally", "status": "ok"}
+{"date": "2026-12-21", "symbol": "ABBV", "target": 0.0, "reason": "agent: Mediocre 41/65 momentum rank despite strong market; stay flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "ABT", "target": 0.0, "reason": "agent: Underperforming peers with mediocre momentum rank; stay flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "ADBE", "target": -1.0, "reason": "agent: Negative momentum and weak rank; maintain short.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "AMD", "target": 1.0, "reason": "agent: Top 5d momentum rank, positive breadth, hold long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "AMGN", "target": 0.0, "reason": "agent: Negative 5d momentum and weak rank (52/65) despite strong market; stay flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "AMZN", "target": 1.0, "reason": "agent: Positive momentum, strong rank, healthy breadth; maintain long position.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "AVGO", "target": 1.0, "reason": "agent: Rank 3/65 momentum, SPY up, breadth positive; remain long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "AXP", "target": 0.0, "reason": "agent: Negative momentum, weak rank vs peers; no long signal.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "BA", "target": 1.0, "reason": "agent: Positive 5d momentum, outperforms SPY, top-quartile rank; cover short and go long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "BAC", "target": 1.0, "reason": "agent: Positive momentum, top-third rank, broad market uptrend supports holding long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "BLK", "target": 1.0, "reason": "agent: Positive 5d momentum, strong SPY, good breadth; hold long position.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "BMY", "target": 0.0, "reason": "agent: Flatten short on broad market strength; BMY momentum rank uninspiring.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "C", "target": 1.0, "reason": "agent: Positive 5d momentum; hold long as uptrend remains intact.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "CAT", "target": 1.0, "reason": "agent: Top-decile momentum rank, broad market strength, maintain long position.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "CMCSA", "target": 0.0, "reason": "agent: No edge: weak relative momentum rank despite positive absolute momentum.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "COST", "target": 0.0, "reason": "agent: Negative 5d momentum and below-median rank despite strong market.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "CRM", "target": -1.0, "reason": "agent: Negative momentum, rank 63/65 vs strong SPY; stay short.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "CSCO", "target": 1.0, "reason": "agent: Strong momentum rank 8/65, market uptrend; maintain long position.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "CVX", "target": 1.0, "reason": "agent: Uptrend intact with positive momentum and strong market breadth.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "DHR", "target": 1.0, "reason": "agent: Positive 5d momentum, top-quartile rank, bullish breadth; hold long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "DIS", "target": -1.0, "reason": "agent: Weak relative momentum rank 53/65 despite strong market; maintain short position.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "GE", "target": 0.0, "reason": "agent: Positive momentum but mediocre rank; cover short to flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "GILD", "target": -1.0, "reason": "agent: Negative 5d momentum, weak rank 59/65, strong market; stay short.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "GOOGL", "target": 1.0, "reason": "agent: Top-decile 5d momentum rank 11/65 with strong market breadth; hold long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "GS", "target": 1.0, "reason": "agent: Positive 5d momentum and broad market uptrend justify holding long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "HD", "target": -1.0, "reason": "agent: Market strong, HD weak momentum rank 60/65; stay short.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "HON", "target": 1.0, "reason": "agent: Positive 5d momentum and strong market breadth favor long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "IBM", "target": 1.0, "reason": "agent: Positive 5d momentum with market uptrend; go long from flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "INTC", "target": 1.0, "reason": "agent: Strong 5d momentum, top-10 rank, market uptrend; maintain long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "JNJ", "target": 0.0, "reason": "agent: Negative 5d momentum and weak rank vs peers; stay flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "JPM", "target": 1.0, "reason": "agent: Positive 5d momentum, strong SPY, breadth 0.65 supports long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "KO", "target": -1.0, "reason": "agent: Negative momentum, weak peer rank, strong market; maintain short.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "LIN", "target": 0.0, "reason": "agent: Negative momentum and weak rank despite strong market; stay flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "LLY", "target": -1.0, "reason": "agent: Negative 5d momentum and weak rank 61/65 despite strong market.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "LOW", "target": -1.0, "reason": "agent: Negative 5d momentum, rank 62/65 in strong market; stay short.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "MA", "target": 0.0, "reason": "agent: Positive but weak momentum; mediocre peer rank; stay flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "MCD", "target": -1.0, "reason": "agent: Weak 5d momentum and rank amid broad market strength.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "MDT", "target": 0.0, "reason": "agent: Negative 5d momentum and weak rank 48/65 warrant exiting long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "META", "target": 1.0, "reason": "agent: Top-decile momentum and broad market strength support holding long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "MRK", "target": 0.0, "reason": "agent: Negative momentum, weak 58/65 rank; no long, stay flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "MS", "target": 1.0, "reason": "agent: Positive 5d momentum and top-third rank; maintain long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "MSFT", "target": 1.0, "reason": "agent: Strong momentum and rank, bullish breadth; hold long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "NFLX", "target": 1.0, "reason": "agent: Positive momentum, strong breadth, top-quartile rank favor long entry.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "NKE", "target": -1.0, "reason": "agent: Rank 64/65 momentum vs +4.88% SPY; maintain short.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "NOW", "target": 1.0, "reason": "agent: Positive 5d momentum and strong market breadth support holding long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "NVDA", "target": 1.0, "reason": "agent: Top-quintile momentum, positive breadth, uptrend intact; hold long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "ORCL", "target": 1.0, "reason": "agent: Top-tier momentum rank 2/65, bullish breadth, hold long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "PEP", "target": 0.0, "reason": "agent: Underperforming strong market with negative momentum; reduce to flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "PFE", "target": -1.0, "reason": "agent: Rank 65/65 momentum with negative 5d trend; keep short.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "PG", "target": 0.0, "reason": "agent: Mediocre 42/65 momentum rank despite strong market; stay flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "PM", "target": 0.0, "reason": "agent: Underperforming strong market with negative momentum and weak relative strength", "status": "ok"}
+{"date": "2026-12-21", "symbol": "QCOM", "target": 1.0, "reason": "agent: Strong momentum, top-decile rank, bullish breadth; hold long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "SBUX", "target": -1.0, "reason": "agent: Negative 5d momentum, weak rank vs strong market", "status": "ok"}
+{"date": "2026-12-21", "symbol": "SPY", "target": 1.0, "reason": "agent: Positive 5d momentum and breadth; hold long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "T", "target": 1.0, "reason": "agent: Positive momentum, strong SPY, healthy breadth, top-half rank; hold long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "TMO", "target": 1.0, "reason": "agent: Positive momentum, top-quartile rank, and rising market support holding long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "TSLA", "target": 1.0, "reason": "agent: Top-quintile 5d momentum, positive breadth, hold long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "TXN", "target": 1.0, "reason": "agent: Top-decile 5d momentum, positive SPY breadth, trend intact; remain long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "UNH", "target": 1.0, "reason": "agent: Positive momentum and strong market breadth support holding long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "UNP", "target": 0.0, "reason": "agent: Negative 5d momentum and below-median rank; remain flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "V", "target": 1.0, "reason": "agent: Up market, positive momentum, good breadth; initiate long from flat.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "VZ", "target": 1.0, "reason": "agent: Positive 5d momentum, supportive SPY and breadth, low vol; remain long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "WFC", "target": 1.0, "reason": "agent: Positive momentum, strong SPY, and decent breadth support holding long.", "status": "ok"}
+{"date": "2026-12-21", "symbol": "WMT", "target": 0.0, "reason": "agent: Weak relative momentum in strong market; stay flat.", "status": "ok"}
