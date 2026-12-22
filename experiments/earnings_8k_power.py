@@ -15,21 +15,31 @@ SPY is drawn like any other symbol, there are no 8-K/A amendments, line 1
 resamples fixed ranks, 1,000 bootstrap draws instead of 10,000, and the
 cutoff comes from the simulation rather than 2005-2018 data.
 
-Result, 2026-12-22 (18 months, 1,000 histories, default settings). Reviewed by
-Codex the same day; both agree the test should not start as designed.
+Result, 2026-12-22 (18 months, 1,000 histories each). The test should not start
+as designed.
 
     average drift before costs     0.5%   1.0%   2.0%   3.0%
     passes all five lines            0%     0%     0%     0%
     passes, line 3 waived            1%     7%    38%    66%
 
-Too few trades is the robust problem. Across the eight settings tried, 1% drift
-passed 0-11% of the time in full and 3-21% with line 3 waived. The best case
-is a calm market: --idio 0.14 --jump 0.018 --sector 0.05 --market-vol 0.10.
-There, 2% drift passed 57% in full. With --selected-only, 1% passed 3% waived.
+The same at 1% drift, for each setting tried (flags added to the defaults):
 
-Matching is a weaker argument. It pairs 65% of selected events by default
-against the required 80%, but 50-87% depending on how large earnings moves are
-compared with ordinary ones.
+    setting                                   all five  line 3 waived  matched
+    (defaults)                                    0.0%           6.7%      65%
+    --start 2020-03-01                            0.0%           7.5%      65%
+    --jump 0.06                                   0.0%           6.1%      50%
+    --jump 0.03                                   1.3%           6.9%      80%
+    --idio 0.40                                   0.5%           4.3%      79%
+    --idio 0.30 --jump 0.03                       2.4%           5.3%      85%
+    --idio 0.14 --jump 0.018 --sector 0.05
+      --market-vol 0.10 (a calm market)          11.3%          21.4%      87%
+    --selected-only                               0.0%           3.3%      65%
+
+The low pass rate comes from the sample and the strict lines together. About 133
+events are selected and 118 get one of the 15 portfolio slots; lines 1-3 score
+every selected event, and only the portfolio line depends on slots. Nearly
+doubling the window (--months 34, 400 histories) raises the pass rate with line 3
+waived from 7% to 16%.
 """
 from __future__ import annotations
 
@@ -170,7 +180,7 @@ def one(rng, sess, syms, ev, reports, w, start, stop, n, gross, a, cut, mean_sig
 
     # Line 4: 15 equal slots, strongest signal first, idle cash earns nothing.
     cash, held, nav, port = 1.0, [], 1.0, np.zeros(n)
-    byday = {}
+    byday, taken = {}, 0
     for j in sel[np.argsort(-sig[sel])]:
         byday.setdefault(r[j] + 1, []).append(j)
     for x in range(n):
@@ -179,6 +189,7 @@ def one(rng, sess, syms, ev, reports, w, start, stop, n, gross, a, cut, mean_sig
             b = min(prior / SLOTS, cash)
             cash -= b
             held.append([b / (1 + COST), si[j], d + HOLD - 1])
+            taken += 1
         for h in held:
             h[0] *= 1 + ret[d, h[1]]
         for h in [h for h in held if h[2] == d]:
@@ -198,7 +209,7 @@ def one(rng, sess, syms, ev, reports, w, start, stop, n, gross, a, cut, mean_sig
     out |= {"~any control, move >5%": reach[big].mean() if big.any() else np.nan,
             "~any control, move <=5%": reach[~big].mean() if (~big).any() else np.nan,
             "~share >5%": big.mean() if len(big) else np.nan}
-    out |= {"~selected": len(sel), "~matched share": cover, "~net per event": label[sel].mean()}
+    out |= {"~selected": len(sel), "~positions taken": taken, "~matched share": cover, "~net per event": label[sel].mean()}
     return out
 
 

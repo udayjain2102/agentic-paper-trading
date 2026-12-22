@@ -115,14 +115,16 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
   - 2026-12-03 · overlaps `mean_reversion`, which buys pullbacks, and big
     negative earnings reactions are pullbacks.
   - 2026-12-22 · the 18-month test has a low chance of passing even if the
-    edge is real, mainly because it selects only about 133 trades. In a
-    simulation (`experiments/earnings_8k_power.py`: synthetic returns, real
-    filing dates from February 2019 to July 2020), a true 1% average drift
-    before costs passed 7% of the time with line 3 waived, and 3–21% across the
-    eight settings tried. All five lines passed 0% by default and at most 11%,
-    in an unusually calm market. Line 3 paired 65% of selected events by default
-    (50–87%) against the required 80%. This is a check of the test, not
-    evidence about the edge, and it does not replace the bar's pre-start checks.
+    edge is real, because the sample is small and the lines are strict: about
+    133 events are selected and 118 get a portfolio slot. In a simulation
+    (`experiments/earnings_8k_power.py`, which lists every setting; synthetic
+    returns, real filing dates from February 2019 to July 2020), a true 1%
+    average drift before costs passed 7% of the time with line 3 waived, and
+    3–21% across the eight settings tried. All five lines passed 0% by default
+    and at most 11%, in an unusually calm market. Line 3 paired 65% of selected
+    events by default (50–87%) against the required 80%. This is a check of the
+    test, not evidence about the edge, and it does not replace the bar's
+    pre-start checks.
 - Log:
   - 2026-12-03 · owner picked it from Codex's three candidates → spec
   - 2026-12-03 · Codex gate 1, rounds 1–4: blocked. The timezone objection
