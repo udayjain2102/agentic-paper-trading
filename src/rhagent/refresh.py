@@ -360,8 +360,10 @@ def main(argv: list[str] | None = None) -> int:
         counts = fetch_and_update(args.cache_dir, symbols=symbols, days=args.days, today=today,
                                   source=args.source, received=received)
         report, ok = coverage(args.cache_dir, symbols, today, counts, received)
-        args.coverage_out.write_text(json.dumps(report, sort_keys=True, separators=(",", ":"),
-                                                 allow_nan=False) + "\n")
+        # The collector can kill a slow refresh. Never leave it half a receipt.
+        with atomic_output(args.coverage_out) as temp:
+            temp.write_text(json.dumps(report, sort_keys=True, separators=(",", ":"),
+                                       allow_nan=False) + "\n")
     elif args.fetch:
         counts = fetch_and_update(args.cache_dir, days=args.days, source=args.source)
     else:
