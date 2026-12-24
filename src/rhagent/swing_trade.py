@@ -9,7 +9,7 @@ import re
 import sqlite3
 import sys
 import tempfile
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import date, datetime
 from fractions import Fraction
 from pathlib import Path
@@ -20,7 +20,7 @@ import pandas as pd
 
 from . import swing_orders, swing_risk
 from .bar_lock import dated_frame
-from .broker import MockBroker
+from .broker import MockBroker, PricedOrder
 from .config import Config, load
 from .evidence import POSITION_PATTERN, csv_source, in_directory, read_json
 from .executor import OrderExecutor
@@ -143,25 +143,25 @@ def _configuration() -> tuple[bytes, Config]:
 
 
 def _inputs(cfg, eval_dir: Path) -> dict[Path, bytes]:
-    """Everything a decision depends on. Prices can move without flipping the final target."""
+    """Everything a decision or the comparison with paper depends on.
+
+    Prices can move without flipping the final target, and an account may hold any symbol.
+    """
     if (eval_dir / ".pending").exists() or (eval_dir / ".pending").is_symlink():
         raise ValueError("forward record update pending")
-    files = [CONFIG, eval_dir / "run.json", *eval_dir.glob("pos_*.csv")]
-    if eval_dir.name not in {"agent", "agent_ctx"}:
-        files.extend(Path("data") / f"{symbol}.csv" for symbol in cfg.strategy.universe)
+    files = [CONFIG, eval_dir / "run.json", *eval_dir.glob("returns.csv"), *eval_dir.glob("pos_*.csv"),
+             *Path("data").glob("*.csv")]
     return {path: _read(path) for path in files}
 
 
-def _targets_from(inputs: dict[Path, bytes], cfg, eval_dir: Path, day: date) -> tuple[dict[str, float], str]:
-    """Select from private copies, so a file swapped and restored while it is read changes nothing."""
-    with tempfile.TemporaryDirectory() as folder:
-        root = Path(folder)
-        record, bars = root / "record" / eval_dir.name, root / "data"
-        for path, content in inputs.items():
-            copy = {eval_dir: record, Path("data"): bars}.get(path.parent, root) / path.name
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            copy.write_bytes(content)
-        return _select_targets(cfg, record, day, bars)
+def _copies(inputs: dict[Path, bytes], eval_dir: Path, root: Path) -> tuple[Path, Path]:
+    """The run reads only these copies, so a file swapped and restored while it is read changes nothing."""
+    record, bars = root / "record" / eval_dir.name, root / "data"
+    for path, content in inputs.items():
+        copy = {eval_dir: record, Path("data"): bars}.get(path.parent, root) / path.name
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(content)
+    return record, bars
 
 
 def _select_targets(cfg, eval_dir: Path, day: date, bars: Path) -> tuple[dict[str, float], str]:
@@ -250,13 +250,42 @@ def _fit(order: Order, available: Account, min_trade_usd: float) -> Order:
     return replace(order, notional_usd=min(order.notional_usd, available.buying_power_usd))
 
 
+def _priced(broker: MockBroker, order: Order, decision_date: str) -> PricedOrder:
+    """Price an order without letting that change what was checked."""
+    priced = broker.price(order)
+    dollar_order = order.quantity is None
+    names = [f.name for f in fields(Order)]
+    if (not isinstance(priced, PricedOrder)
+            or any(getattr(priced, n) != getattr(order, n) for n in names)
+            or any(type(getattr(priced, n)) is not type(getattr(order, n)) for n in names)  # True == 1.0
+            or not positive_amount(priced.price_usd) or priced.session != swing_risk.session(decision_date)
+            or not swing_risk.sized(order.quantity, order.notional_usd, priced.shares,
+                                    priced.price_usd if dollar_order else None)):
+        raise ValueError("the simulated price does not belong to this order")
+    swing_risk.exact_float(priced.price_usd)  # the receipt will repeat it
+    return priced
+
+
 def _validate(order: Order, budget: swing_orders.Budget, limits: Limits) -> tuple[bool, str | None]:
     """The shared checks, but with the exposure cap added up exactly instead of as floats."""
     cap = limits.total_deployed_max_usd
     allowed, reason = validate_order(order, budget.available, budget.state,
                                      replace(limits, total_deployed_max_usd=sys.float_info.max))
-    exposure = budget.exposure + Fraction(str(order.notional_usd))
-    if allowed and order.side == "buy" and exposure > Fraction(str(cap)):
+    if not allowed or order.side == "sell":
+        return allowed, reason
+    current, added = budget.exposure, Fraction(str(order.notional_usd))
+    if isinstance(order, PricedOrder):
+        # The rounded shares, and those already held, may be worth more than counted so far.
+        shares = Fraction(str(order.shares))
+        held = Fraction(str(budget.snapshot.position_shares.get(order.symbol, 0)))
+        marked = Fraction(str(budget.snapshot.account.position_values.get(order.symbol, 0)))
+        if not swing_risk.writable(held + shares):
+            return False, "Order would leave a holding that a statement may not write exactly."
+        unit = swing_risk.unit_value(order.price_usd, held, marked)
+        current += held * unit - marked
+        added = max(added, shares * unit)
+    exposure = max(current, budget.floor) + added
+    if exposure > Fraction(str(cap)):
         return False, f"Order would push deployed capital to ${float(exposure):.2f}, over cap ${cap:.2f}."
     return allowed, reason
 
@@ -281,19 +310,21 @@ def _check_account(account, limits, ledger, journal):
     if halted:
         _audit(ledger, journal, "swing_halted", reason=reason)
         raise ValueError(reason)
-    if (not finite_amount(account.buying_power_usd) or account.buying_power_usd < 0
+    # Whole-cent booking can take the last purchase below zero. The ledger still checks that cash
+    # and keeps purchases blocked, but the position must stay sellable.
+    if (not finite_amount(account.buying_power_usd) or (ledger is None and account.buying_power_usd < 0)
             or not finite_amount(account.total_position_value_usd)
             or account.total_position_value_usd < 0
             or set(account.position_values) != account.positions
             or not all(positive_amount(v) for v in account.position_values.values())
-            or not math.isclose(sum(account.position_values.values()),
-                                account.total_position_value_usd, rel_tol=0, abs_tol=0.01)):
+            or not math.isclose(math.fsum(account.position_values.values()),
+                                account.total_position_value_usd, rel_tol=1e-15, abs_tol=0.01)):
         raise ValueError("missing or inconsistent account marks, cash or exposure")
 
 
 def _run_order_batch(broker: MockBroker, journal: Journal, limits: Limits, targets: dict[str, float],
                      min_trade_usd: float, *, managed: set[str], decision_date: str,
-                     eval_dir: Path,
+                     eval_dir: Path, bars: Path = Path("data"),
                      ledger: swing_orders.Ledger | None = None,
                      revalidate: Callable[[], None] | None = None) -> int:
     if ledger is None:
@@ -304,7 +335,7 @@ def _run_order_batch(broker: MockBroker, journal: Journal, limits: Limits, targe
     _check_account(opening, limits, ledger, journal)
     cash = Fraction(str(opening.buying_power_usd))
     if ledger is not None:
-        capacity = swing_orders.budget(ledger, snapshot, decision_date, eval_dir, broker.get_quote)
+        capacity = swing_orders.budget(ledger, snapshot, decision_date, eval_dir, broker.get_quote, bars=bars)
         cash = capacity.cash
     orders = []
     for symbol, side, amount in plan_orders(targets, opening, limits, min_trade_usd=min_trade_usd):
@@ -320,12 +351,12 @@ def _run_order_batch(broker: MockBroker, journal: Journal, limits: Limits, targe
         snapshot = broker.get_swing_account()
         _check_account(snapshot.account, limits, ledger, journal)
         budget = swing_orders.budget(ledger, snapshot, decision_date, eval_dir, broker.get_quote,
-                                     exclude=exclude)
+                                     exclude=exclude, bars=bars)
         # Even a freshly reflected sale cannot finance another ticket in this batch.
-        exposure = max(budget.exposure, capacity.exposure + reserved)
+        floor = capacity.exposure + reserved
         available = replace(budget.available, buying_power_usd=swing_risk.affordable(
             min(budget.cash, cash - reserved - fees)))
-        return replace(budget, available=available, exposure=exposure)
+        return replace(budget, available=available, floor=floor)
 
     for order in orders:
         symbol, side, amount = order.symbol, order.side, order.notional_usd
@@ -358,13 +389,14 @@ def _run_order_batch(broker: MockBroker, journal: Journal, limits: Limits, targe
             allowed, reason = False, "A sale has not reached the account's realized P&L."
         if allowed:
             try:
-                order = broker.price(order)
+                order = _priced(broker, order, decision_date)
             except ValueError as exc:  # the other orders do not depend on this price
                 allowed, reason = False, str(exc)
             else:
                 # Only purchases: a refused exit would keep a falling position.
                 if side == "buy":
-                    reason = swing_risk.purchase_breach(order, decision_date)
+                    allowed, reason = _validate(order, budget, limits)
+                    reason = reason or swing_risk.purchase_breach(order, decision_date)
                     allowed = reason is None
         if not allowed:
             _audit(ledger, journal, "order_rejected", symbol=symbol, side=side,
@@ -424,7 +456,7 @@ def _run_order_batch(broker: MockBroker, journal: Journal, limits: Limits, targe
 def _run_swing(journal_path: Path, *, limits: Limits | None = None,
                targets: dict[str, float] | None = None, min_trade_usd: float = 5.0,
                managed: set[str] | None = None, decision_date: str = "", dry_run: bool = False,
-               eval_dir: Path | None = None,
+               eval_dir: Path | None = None, bars: Path = Path("data"),
                revalidate: Callable[[], None] | None = None) -> int:
     try:
         swing_orders.check_journal(journal_path)
@@ -459,7 +491,7 @@ def _run_swing(journal_path: Path, *, limits: Limits | None = None,
             try:
                 return _run_order_batch(broker, journal, limits, targets, min_trade_usd,
                                         managed=managed, ledger=ledger, decision_date=decision_date,
-                                        eval_dir=eval_dir, revalidate=revalidate)
+                                        eval_dir=eval_dir, bars=bars, revalidate=revalidate)
             finally:
                 swing_orders.flush(ledger, journal)
     except (ValueError, ArithmeticError, OSError, sqlite3.Error) as exc:
@@ -488,7 +520,11 @@ def main(argv: list[str] | None = None) -> int:
     if _halted():
         print("HALT file present — trading halted by operator.", file=sys.stderr)
         return 1
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        return _decide_and_run(args, dry_run, Path(folder))
 
+
+def _decide_and_run(args: argparse.Namespace, dry_run: bool, folder: Path) -> int:
     try:
         config, cfg = _configuration()
         if (not cfg.strategy or not cfg.strategy.universe
@@ -515,7 +551,8 @@ def main(argv: list[str] | None = None) -> int:
             if inputs != _inputs(cfg, eval_dir):
                 raise ValueError("swing decision inputs changed since selection")
 
-        targets, src = _targets_from(inputs, cfg, eval_dir, day)
+        record, bars = _copies(inputs, eval_dir, folder)
+        targets, src = _select_targets(cfg, record, day, bars)
         revalidate()
         if args.journal and in_directory(args.journal, eval_dir.parent):
             raise ValueError("swing audit cannot share the forward record")
@@ -530,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
     default = ROOT / "state" / "swing_preview.jsonl" if dry_run else SWING_STATE / "swing_trades.jsonl"
     return _run_swing(args.journal or default, limits=cfg.limits, targets=targets,
                       managed=managed, min_trade_usd=args.min_trade_usd,
-                      dry_run=dry_run, decision_date=day.isoformat(), eval_dir=eval_dir,
+                      dry_run=dry_run, decision_date=day.isoformat(), eval_dir=record, bars=bars,
                       revalidate=revalidate)
 
 

@@ -10,11 +10,10 @@ the identity, receipt and booking contracts required by the swing ledger.
 
 from __future__ import annotations
 
-import itertools
 import math
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
-from typing import Dict, List, Protocol
+from datetime import datetime
+from typing import Callable, Dict, List, Protocol
 from uuid import uuid4
 
 from .guardrails import Account, Order, positive_amount
@@ -101,9 +100,6 @@ class PricedOrder(Order):
     session: str = ""
 
 
-_statements = itertools.count()
-
-
 class SwingBroker(Protocol):
     def get_swing_identity(self) -> BrokerIdentity: ...
     def get_swing_account(self) -> SwingAccount: ...
@@ -128,6 +124,7 @@ class MockBroker:
         quotes: Dict[str, float] | None = None,
         account_id: str = "simulation",
         fill_session: str | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._buying_power = buying_power_usd
         self._deployed = total_position_value_usd
@@ -137,7 +134,10 @@ class MockBroker:
         self.placed: List[Order] = []
         self._orders: dict[str, OrderSnapshot] = {}
         self.account_id = account_id
-        self.fill_session = fill_session  # the simulated day: orders fill and statements are dated in it
+        self.fill_session = fill_session  # the simulated day in which orders fill
+        # Dates each account statement. A clock of the mock's own would start over with the process,
+        # and the ledger refuses a statement older than the last. So the caller supplies one that advances.
+        self.clock = clock
         self.open_order_ids: set[str] = set()
 
     def get_swing_identity(self) -> BrokerIdentity:
@@ -155,11 +155,8 @@ class MockBroker:
             shares[symbol] = round(value / quote, 6)
             if abs(shares[symbol] * quote - value) > 4 * math.ulp(value):  # float noise only
                 raise ValueError("simulated holding needs more than six decimals")
-        # Each statement is later than the last. 15:00 UTC is always inside the regular session.
-        as_of = self.fill_session and (datetime.fromisoformat(f"{self.fill_session}T15:00+00:00")
-                                       + timedelta(microseconds=next(_statements)))
         return SwingAccount(self.get_swing_identity(), account,
-                            frozenset(self.open_order_ids), shares, dict(shares), as_of or None)
+                            frozenset(self.open_order_ids), shares, dict(shares), self.clock and self.clock())
 
     def get_account(self) -> Account:
         return Account(

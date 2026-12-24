@@ -25,7 +25,8 @@ LIMITS = Limits(per_trade_max_usd=250.0, total_deployed_max_usd=2000.0,
                 daily_loss_limit_usd=200.0)
 
 
-REAL_OPENS = swing_risk._opens
+REAL_OPENS, REAL_PRICES = swing_risk._opens, swing_risk._prices
+STATEMENTS = itertools.count()
 
 
 class MockBroker(BaseMockBroker):
@@ -35,6 +36,8 @@ class MockBroker(BaseMockBroker):
         kwargs.setdefault("quotes", {"AAA": 100, "BBB": 100, "ZZZ": 100})
         kwargs.setdefault("fill_session", "2026-12-10")
         super().__init__(**kwargs)
+        self.clock = lambda: (datetime.fromisoformat(f"{self.fill_session}T15:00+00:00")
+                              + timedelta(microseconds=next(STATEMENTS)))
 
 
 def acct(position_values=None, buying_power=10_000.0, deployed=0.0):
@@ -139,7 +142,7 @@ def swing_cli(tmp_path, monkeypatch):
     monkeypatch.setattr(swing_trade, "SWING_STATE", tmp_path / "private")
     marks = pd.DataFrame({"open": 100, "close": 100},
                          index=pd.bdate_range("2026-12-09", periods=4))
-    monkeypatch.setattr(swing_risk, "_prices", lambda _: marks)
+    monkeypatch.setattr(swing_risk, "_prices", lambda *_: marks)
     monkeypatch.setattr(swing_risk, "_opens", lambda _: marks["open"])
 
     monkeypatch.setattr(swing_trade, "_now",
@@ -1481,7 +1484,7 @@ def observe_evidence(tmp_path, monkeypatch, *, approval_status=None, order_statu
     identity = BrokerIdentity("mock", "acct")
     marks = pd.DataFrame({"open": 100, "close": 100},
                          index=pd.bdate_range("2026-12-09", periods=4))
-    monkeypatch.setattr(swing_risk, "_prices", lambda _: marks)
+    monkeypatch.setattr(swing_risk, "_prices", lambda *_: marks)
     monkeypatch.setattr(swing_risk, "_opens", lambda _: marks["open"])
     with swing_orders.locked_ledger(tmp_path / "ledger.sqlite3", identity) as ledger:
         intent = swing_orders.reserve(ledger, "2026-12-09", Order("AAA", "buy", 250.0), True)
@@ -1510,7 +1513,7 @@ def _marks():
 
 def _evidence_ledger(tmp_path, monkeypatch):
     identity = BrokerIdentity("mock", "acct")
-    monkeypatch.setattr(swing_risk, "_prices", lambda _: _marks())
+    monkeypatch.setattr(swing_risk, "_prices", lambda *_: _marks())
     monkeypatch.setattr(swing_risk, "_opens", lambda _: _marks()["open"])
     return identity, tmp_path / "ledger.sqlite3", Journal(tmp_path / "audit.jsonl")
 
@@ -3318,6 +3321,77 @@ def test_a_file_swapped_while_it_is_read_cannot_change_the_targets(swing_cli, mo
     assert swing_trade.main(argv) == 0 and not broker.placed
 
 
+@pytest.mark.parametrize("name,true,swapped,halts", [
+    ("data/AAA.csv", "98", "100", True), ("data/AAA.csv", "100", "98", False),
+    ("returns.csv", "0", "-0.02", True), ("returns.csv", "-0.02", "0", False)])
+def test_performance_is_measured_with_the_verified_files(swing_cli, monkeypatch, capsys, name, true, swapped, halts):
+    """Codex's case: a file that differs only while performance is measured neither hides nor invents a loss."""
+    argv, record, _, _ = swing_cli
+    monkeypatch.setattr(swing_risk, "_prices", REAL_PRICES)
+    swing_trade.load().limits = replace(LIMITS, total_deployed_max_usd=100)
+    Path("data").mkdir()
+
+    def write(value):
+        if name == "returns.csv":
+            (record / name).write_text(f"date,net\n2026-12-08,0\n2026-12-09,{value}\n")
+        else:
+            Path(name).write_text("date,open,high,low,close,volume\n2026-12-09,100,100,100,100,1\n"
+                                  f"2026-12-10,100,100,98,{value},1\n")
+
+    measure = swing_risk._performance
+
+    def measured(*args):
+        write(swapped)
+        try:
+            return measure(*args)
+        finally:
+            write(true)
+
+    Path("data/AAA.csv").write_text("date,open,high,low,close,volume\n2026-12-09,100,100,100,100,1\n"
+                                    "2026-12-10,100,100,98,98,1\n")
+    write(true)
+    write_pos(record, "BBB", [("2026-12-09", 0, "ok")])
+    broker = MockBroker(positions={"AAA": 100}, total_position_value_usd=100)
+    monkeypatch.setattr(swing_trade, "_build_broker", lambda _: broker)
+    assert swing_trade.main(argv) == 0 and not broker.placed
+    monkeypatch.setattr(swing_risk, "_performance", measured)
+    monkeypatch.setattr(swing_trade, "_now", lambda: datetime.fromisoformat("2026-12-11T10:00:00-05:00"))
+    argv[argv.index("2026-12-09")] = "2026-12-10"
+    for symbol in ("AAA", "BBB"):
+        write_pos(record, symbol, [("2026-12-10", 0, "ok")])
+    broker.fill_session = "2026-12-11"
+    assert (swing_trade.main(argv) != 0) == halts
+    assert len(broker.placed) == (not halts)
+    assert ("underperformance" in capsys.readouterr().err) == halts
+
+
+def test_a_price_file_outside_the_strategy_is_verified_too(swing_cli, monkeypatch, capsys):
+    argv, *_ = swing_cli
+    Path("data").mkdir()
+    held = Path("data/ZZZ.csv")
+    held.write_text("first")
+
+    class Changing(MockBroker):
+        def price(self, order):
+            held.write_text("second")
+            return super().price(order)
+
+    broker = Changing()
+    monkeypatch.setattr(swing_trade, "_build_broker", lambda _: broker)
+    assert swing_trade.main(argv) != 0 and not broker.placed
+    assert "inputs changed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("size,off,accepted", [(1e15, .125, True), (1e15, 5.0, False), (1000, .02, False)])
+def test_marks_add_up_as_closely_as_floats_can(tmp_path, size, off, accepted):
+    account = replace(acct({"AAA": size, "BBB": size}), total_position_value_usd=2 * size + (off if size < 1e9 else 2 * off))
+    if accepted:
+        swing_trade._check_account(account, LIMITS, None, Journal(tmp_path / "a.jsonl"))
+    else:
+        with pytest.raises(ValueError, match="inconsistent"):
+            swing_trade._check_account(account, LIMITS, None, Journal(tmp_path / "a.jsonl"))
+
+
 def test_sizes_are_exact_until_the_final_rounding():
     targets = {"AAA": 1, "BBB": 1, "CCC": 1}
     limits = replace(LIMITS, total_deployed_max_usd=30.12)  # 10.04 each; as floats 10.040000000000001
@@ -3505,6 +3579,9 @@ def test_exposure_keeps_every_decimal(tmp_path, monkeypatch):
     ({"status": "new", "filled": 0.0, "order_quantity": 2.5e-17, "conversion_price_usd": 10**19}, "pinned"),
     ({"status": "new", "filled": 0.0, "order_quantity": 250 / 2**53, "conversion_price_usd": 2**53 + 1}, "blocked"),
     ({"status": "new", "filled": 0.0, "order_quantity": 2.5e-17, "conversion_price_usd": 10**19 + 1}, "blocked"),
+    # The float of this one is equal, but it is written, and would be counted, as 999999999999999700.
+    ({"status": "new", "filled": 0.0, "order_quantity": 250 / 999999999999999744,
+      "conversion_price_usd": 999999999999999744}, "blocked"),
     ({"status": "new", "filled": 0.0, "order_quantity": 10**400}, "blocked"),
     ({"status": "new", "filled": 0.0, "filled_quantity": 2**53 + 1}, "blocked"),
     ({"status": "new", "filled": 0.0, "filled_quantity": 0, "conversion_price_usd": 100}, "resolved"),
@@ -3524,6 +3601,19 @@ def test_an_extreme_number_is_never_forgotten(tmp_path, monkeypatch, first, late
         seen = _feed(ledger, journal, _intent(ledger, key), _receipt_snapshot(
             _intent(ledger, key), identity, status="cancelled", filled=0.0, executions=()))
         assert (seen.status == "canceled" and _halt(ledger) is None) == (later == "resolved")
+
+
+@pytest.mark.parametrize("dollars", [999999999999999744, True, None, float("nan"), "1"])
+def test_a_receipt_must_repeat_the_dollars_as_written(tmp_path, monkeypatch, dollars):
+    """Codex's case: the integer equals the ordered float, which is written as 44 dollars less."""
+    identity, path, _ = _evidence_ledger(tmp_path, monkeypatch)
+    ordered = 1.0 if dollars in (True, "1") else 9.999999999999997e17
+    with swing_orders.locked_ledger(path, identity) as ledger:
+        intent = swing_orders.reserve(ledger, "2026-12-09", Order("AAA", "buy", ordered), True)
+        receipt = _receipt_snapshot(intent, identity, status="cancelled", filled=0.0)
+        swing_orders._check_source(ledger, intent, receipt)
+        with pytest.raises(swing_orders.Foreign):
+            swing_orders._check_source(ledger, intent, replace(receipt, requested_notional_usd=dollars))
 
 
 @pytest.mark.parametrize("side", ["buy", "sell"])

@@ -52,6 +52,15 @@ def test_an_order_the_mock_could_never_fill_has_no_price(quote, session, quantit
         broker.price(Order("AAA", "buy" if quantity is None else "sell", 200, quantity))
 
 
+def test_a_new_mock_keeps_the_time_its_caller_supplies():
+    from datetime import datetime, timedelta, timezone
+
+    times = [datetime(2026, 12, 10, 15, tzinfo=timezone.utc) + timedelta(seconds=s) for s in range(3)]
+    clock = iter(times).__next__
+    assert [MockBroker(clock=clock).get_swing_account().as_of for _ in times] == times
+    assert MockBroker(fill_session="2026-12-10").get_swing_account().as_of is None
+
+
 def test_simulated_cancellation_uses_broker_spelling_and_retains_executions():
     from rhagent.broker import Execution, OrderSnapshot
 

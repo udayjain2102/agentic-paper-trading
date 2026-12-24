@@ -2,6 +2,7 @@
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from fractions import Fraction
+import itertools
 import json
 from pathlib import Path
 import sqlite3
@@ -11,6 +12,9 @@ import pytest
 from rhagent import swing_risk, swing_trade
 from rhagent.broker import Execution, MockBroker
 from rhagent.guardrails import Limits
+
+
+STATEMENTS = itertools.count()
 
 
 def prices(symbol="AAA", *, open_px=100, close_px=100, second=100):
@@ -32,6 +36,8 @@ class Statement(MockBroker):
         super().__init__(buying_power_usd=2500, fill_session="2026-12-10",
                          quotes={"AAA": 100, "BBB": 100}, **kwargs)
         self.report = {}
+        self.clock = lambda: (datetime.fromisoformat(f"{self.fill_session}T15:00+00:00")
+                              + timedelta(microseconds=next(STATEMENTS)))
 
     def submit_order(self, order, client_order_id):
         result = super().submit_order(order, client_order_id)
@@ -63,7 +69,7 @@ def run(tmp_path, monkeypatch):
             candidate += timedelta(days=1)
         return datetime.fromisoformat(f"{candidate.isoformat()}T10:00:00-05:00")
 
-    def attempt(broker, day=9, targets=None, log="orders.jsonl", order_limit=2, size=50):
+    def attempt(broker, day=9, targets=None, log="orders.jsonl", order_limit=2, size=50, minimum=5.0):
         broker.fill_session = session_after(day).date().isoformat()
         monkeypatch.setattr(swing_trade, "_build_broker", lambda _: broker)
         monkeypatch.setattr(swing_trade, "_now", lambda: session_after(day))
@@ -71,7 +77,7 @@ def run(tmp_path, monkeypatch):
             Path(log), limits=Limits(size, 2 * size, 2, order_limit, 200),
             targets=targets if targets is not None else {"AAA": 1}, eval_dir=record,
             managed={"AAA", "BBB", "CCC"}, decision_date=f"2026-12-{day:02d}",
-            revalidate=lambda: None)
+            min_trade_usd=minimum, revalidate=lambda: None)
     return attempt
 
 
@@ -298,7 +304,7 @@ def test_the_highest_allowed_cost_includes_fees(run, fee, halt):
 def test_executions_beyond_the_holding_halt(run):
     db = sqlite3.connect(":memory:")
     with pytest.raises(swing_risk.Breach, match="exceed the holding"):
-        swing_risk._performance(db, "2026-12-09", "2026-12-10", Path("journal/forward/mean_reversion_real"),
+        swing_risk._performance(db, "2026-12-09", "2026-12-10", Path("journal/forward/mean_reversion_real"), Path("data"),
                                 {"AAA": 1}, {"2026-12-10": [("AAA", -2, 100, 0)]})
 
 
@@ -647,6 +653,238 @@ def test_a_purchase_whose_shares_cost_too_much_is_refused(run, quote, sent):
         "The shares this buys cost more than 0.5% above the order."] * (not sent)
 
 
+@pytest.mark.parametrize("change", [
+    {"shares": .6}, {"shares": .4}, {"quantity": .6, "shares": .6}, {"notional_usd": 60}, {"symbol": "BBB"},
+    {"side": "buy"}, {"price_usd": 0}, {"price_usd": float("nan")}, {"session": "2026-12-11"}, None])
+def test_pricing_cannot_change_an_order(run, change):
+    """Codex's case: a sale of .5 shares comes back from pricing as .6 shares."""
+    class Wrong(Statement):
+        def price(self, order):
+            priced = super().price(order)
+            return replace(priced, **change) if change else order  # None: a plain order, never priced
+
+    broker = Wrong(positions={"AAA": 50}, total_position_value_usd=50)
+    assert run(broker, targets={"AAA": 0}) == 0 and not broker.placed
+    assert events()[-1]["reason"] == "the simulated price does not belong to this order"
+
+
+INEXACT = 999999999999999744  # equals the float that is written as 999999999999999700
+
+
+def test_a_price_that_no_receipt_could_repeat_is_refused(run):
+    class Wrong(Statement):
+        def price(self, order):
+            return replace(super().price(order), price_usd=INEXACT, shares=50 / INEXACT)
+
+    broker = Wrong()
+    assert run(broker, targets={"AAA": 1}) == 0 and not broker.placed
+    assert events()[-1]["reason"] == "broker number has no exact float"
+
+
+@pytest.mark.parametrize("cash,value,shares,opens", [
+    (0, 1e9, 1e9, True), (0, 1e9 + 1, 1e9 + 1, False), (0, 50, .5000001, False), (0, 50, .500001, True),
+    (1e12 - 50, 50, .5, True), (1e12, 50, .5, False), (10**16 + 1, 50, .5, False)])
+def test_a_ledger_opens_only_with_amounts_that_a_statement_can_write(run, cash, value, shares, opens):
+    """Codex's cases: opening cash that SQLite would change, and holdings too large to grow by a millionth."""
+    class Large(Statement):
+        def get_swing_account(self):
+            return replace(super().get_swing_account(), position_shares={"AAA": shares},
+                           available_shares={"AAA": shares})
+
+    prices(open_px=1, close_px=1)
+    broker = Large(positions={"AAA": value}, total_position_value_usd=value)
+    broker._buying_power, broker._quotes["AAA"] = cash, 1.0
+    assert (run(broker, targets={"AAA": 0}) == 0) == opens
+    assert len(broker.placed) == opens
+
+
+@pytest.mark.parametrize("held,sent", [(999_999_995, True), (999_999_996, False)])
+def test_a_purchase_leaves_a_holding_that_a_statement_can_write(run, held, sent):
+    """Codex's sequence: a float can write 10 billion shares, but not 3.333333 more."""
+    prices(open_px=1, close_px=1)
+    broker = Statement(positions={"AAA": held}, total_position_value_usd=held)
+    broker._quotes["AAA"] = 1.0
+    assert run(broker, targets={"AAA": 1}, size=(held + 5) / 2) == 0
+    assert len(broker.placed) == sent
+    if not sent:
+        assert events()[-1]["reason"] == "Order would leave a holding that a statement may not write exactly."
+
+
+def test_a_purchase_cannot_be_priced_into_other_shares(run):
+    class Wrong(Statement):
+        def price(self, order):
+            priced = super().price(order)
+            return replace(priced, shares=priced.shares + 1e-6) if order.symbol == "AAA" else priced
+
+    broker = Wrong()
+    assert run(broker, targets={"AAA": 1, "BBB": 1}) == 0
+    assert [o.symbol for o in broker.placed] == ["BBB"]
+
+
+def test_a_price_with_a_boolean_amount_stops_only_its_own_order(run):
+    """Codex's case: True equals a $1 purchase, but it is no amount of money."""
+    class Wrong(Statement):
+        def price(self, order):
+            priced = super().price(order)
+            return replace(priced, notional_usd=True) if order.symbol == "AAA" else priced
+
+    broker = Wrong()
+    assert run(broker, targets={"AAA": 1, "BBB": 1}, size=1, minimum=1.0) == 0
+    assert [o.symbol for o in broker.placed] == ["BBB"]
+    assert [e["reason"] for e in events() if e["event"] == "order_rejected"] == [
+        "the simulated price does not belong to this order"]
+
+
+def test_cents_that_take_cash_below_zero_do_not_trap_the_position(run):
+    """Codex's sequence: $5.08 less ten lots booked at $0.51 leaves -$0.02."""
+    prices(open_px=50.5, close_px=50.5)
+    broker = Statement()
+    broker._buying_power, broker._quotes["AAA"] = 5.08, 50.5
+    broker.report["executions"] = tuple(Execution(f"e{i}", "2026-12-10", .01, 50.51) for i in range(10))
+    assert run(broker, size=5.05) == 0
+    broker.report = {}
+    broker.post(value=5.05, quote=50.5, cash=-.02)
+    path = swing_risk.OPENS / "AAA.csv"
+    path.write_text(path.read_text().replace("2026-12-11,100", "2026-12-11,50.5"))
+    assert run(broker, 10, {"AAA": 1, "BBB": 1}, size=5.05) == 0  # no purchase
+    assert run(broker, 10, {"AAA": 0}, size=5.05) == 0
+    assert [(o.symbol, o.side) for o in broker.placed] == [("AAA", "buy"), ("AAA", "sell")]
+
+
+def test_a_ledger_cannot_start_below_zero(run):
+    broker = Statement(positions={"AAA": 50}, total_position_value_usd=50)
+    broker._buying_power = -.02
+    assert run(broker, targets={"AAA": 0}) != 0 and not broker.placed
+
+
+@pytest.mark.parametrize("quote,sent", [(30, False), (60, True)])
+def test_rounded_shares_cannot_pass_the_exposure_cap(run, quote, sent):
+    """Codex's case: $50 at $30 is 1.666667 shares, worth $50.00001. At $60 they are worth $49.99998."""
+    prices(open_px=quote)
+    broker = Statement(positions={"BBB": 50}, total_position_value_usd=50)
+    broker._quotes["AAA"] = quote
+    assert run(broker, targets={"AAA": 1, "BBB": 1}) == 0
+    assert len(broker.placed) == sent
+
+
+@pytest.mark.parametrize("price,sent", [(100.5, False), (100, True), (98, False)])
+def test_a_purchase_price_also_values_the_shares_already_held(run, price, sent):
+    """Codex's case: .5 shares marked at $100, then $50 more at $100.50, are worth $100.249956.
+
+    At $98 the new shares count at the account's $100, or $51.0204, so a lower price makes no room.
+    """
+    class Moved(Statement):
+        def price(self, order):
+            self._quotes["AAA"], before = price, self._quotes["AAA"]
+            try:
+                return super().price(order)
+            finally:
+                self._quotes["AAA"] = before
+
+    broker = Moved(positions={"AAA": 50}, total_position_value_usd=50)
+    assert run(broker, targets={"AAA": 1}) == 0
+    assert len(broker.placed) == sent
+
+
+@pytest.mark.parametrize("mark,sent", [(100, False), (98, True)])
+def test_a_mark_that_rises_after_pricing_also_values_the_new_shares(run, mark, sent):
+    """Codex's case: .510204 shares bought at $98 join .5 shares that are now marked at $100."""
+    class Rising(Statement):
+        def price(self, order):
+            priced = super().price(order)
+            self.post(value=mark / 2, quote=mark, cash=self._buying_power)
+            return priced
+
+    broker = Rising(positions={"AAA": 49}, total_position_value_usd=49)
+    broker._quotes["AAA"] = 98
+    assert (run(broker, targets={"AAA": 1}) == 0) == sent
+    assert len(broker.placed) == sent
+
+
+def test_a_new_process_can_retry_a_rejected_price(run):
+    """Codex's case: the first process already used a later statement than its opening one."""
+    first = Statement()
+    first.price = lambda order: replace(MockBroker.price(first, order), shares=1.0)
+    assert run(first) == 0 and not first.placed
+    second = Statement()
+    assert run(second) == 0 and len(second.placed) == 1
+
+
+@pytest.mark.parametrize("steps,accepted", [(-1, False), (0, True), (1, True), (2, False)])
+def test_cash_too_large_for_cents_still_reconciles(run, steps, accepted):
+    """Codex's case: no float lies within a cent of the $500,000,000,000,000.02 this exit leaves."""
+    rows = [("2026-12-09", 999), ("2026-12-10", 500_000), ("2026-12-11", 500_000)]
+    Path("data/AAA.csv").write_text("date,open,high,low,close,volume\n"
+                                    + "".join(f"{day},{p},{p},{p},{p},1\n" for day, p in rows))
+    (swing_risk.OPENS / "AAA.csv").write_text("date,open\n" + "".join(f"{day},{p}\n" for day, p in rows))
+    broker = Statement()
+    broker.post(value=999e9, quote=999, cash=.02)
+    assert run(broker, 9, {}) == 0
+    broker.post(value=5e14, quote=500_000, cash=.02)
+    assert run(broker, 10, {"AAA": 0}) == 0 and len(broker.placed) == 1
+    broker.post(value=0, cash=5e14 + steps / 16)
+    assert (run(broker, 11, {}) == 0) == accepted
+
+
+def test_an_exposure_too_large_for_a_float_stops_the_run(run, capsys):
+    class Absurd(Statement):
+        def get_quote(self, symbol):
+            return 1.7e308 if self.placed else 25
+
+    prices(open_px=25, close_px=25)
+    broker = Absurd()
+    assert run(broker, targets={"AAA": 1, "BBB": 1}) == 1 and len(broker.placed) == 1
+    assert "Trading blocked" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("price,sent", [(100, True), (100.5, False)])
+def test_a_price_that_recovers_is_not_counted_twice(run, price, sent):
+    """Codex's case: .5 shares opened at $50, fell to $40 and are worth $50 again at the purchase price."""
+    class Fallen(Statement):
+        reads = 0
+
+        def get_quote(self, symbol):
+            return 80 if self.reads > 1 and self.reading else price if self.reads > 1 else 100
+
+        def get_swing_account(self):
+            self.reads, self.reading = self.reads + 1, True
+            if self.reads > 1:
+                self._positions["AAA"] = self._deployed = 40
+            try:
+                return super().get_swing_account()
+            finally:
+                self.reading = False
+
+    broker = Fallen(positions={"AAA": 50}, total_position_value_usd=50)
+    assert run(broker, targets={"AAA": 1}) == 0
+    assert len(broker.placed) == sent
+
+
+@pytest.mark.parametrize("mark,quote,sent", [(120, 100, 1), (100, 120, 1), (100, 100, 2)])
+def test_a_pending_purchase_counts_at_the_higher_of_mark_and_quote(run, mark, quote, sent):
+    """.25 shares held and .25 bought are worth $60 at $120, which leaves no room for $50 of BBB."""
+    class Moved(Statement):
+        reading = False
+
+        def get_quote(self, symbol):
+            if symbol == "AAA" and self.placed:
+                return mark if self.reading else quote
+            return super().get_quote(symbol)
+
+        def get_swing_account(self):
+            if self.placed:
+                self._positions["AAA"] = self._deployed = mark / 4
+            self.reading = True
+            try:
+                return super().get_swing_account()
+            finally:
+                self.reading = False
+
+    broker = Moved(positions={"AAA": 25}, total_position_value_usd=25)
+    assert run(broker, targets={"AAA": 1, "BBB": 1}) == 0
+    assert len(broker.placed) == sent
+
+
 @pytest.mark.parametrize("side", ["buy", "sell"])
 def test_an_open_that_arrives_during_the_last_check_still_refuses_a_purchase(run, side):
     path = swing_risk.OPENS / "AAA.csv"
@@ -834,7 +1072,7 @@ def test_a_sale_frees_no_room_for_a_purchase_in_the_same_batch(run):
     assert [o.side for o in broker.placed] == ["sell"]
 
 
-@pytest.mark.parametrize("read", [swing_risk._prices, swing_risk._opens])
+@pytest.mark.parametrize("read", [lambda s: swing_risk._prices(s, Path("data")), swing_risk._opens])
 def test_a_symbol_cannot_point_outside_its_folder(run, read):
     with pytest.raises(ValueError, match="symbol"):
         read("../data/AAA")

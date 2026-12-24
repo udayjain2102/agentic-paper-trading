@@ -85,16 +85,6 @@ def _observed_fields(snapshot) -> dict:
     }
 
 
-def _exact_float(value):
-    """SQLite cannot store every JSON integer. One without an exact float blocks its order for good."""
-    if not isinstance(value, int) or isinstance(value, bool):
-        return value
-    number = float(value)
-    if number != value:
-        raise OverflowError("broker number has no exact float")
-    return number
-
-
 class Ledger(sqlite3.Connection):
     """Remember which local files the process actually opened and locked."""
 
@@ -117,6 +107,8 @@ class Budget:
     # Exact, after pending purchases. The account holds the same amounts as rounded floats.
     cash: Fraction
     exposure: Fraction
+    # What a batch may not count below, whatever the marks do: its opening exposure and the dollars it paid.
+    floor: Fraction = Fraction(0)
 
 
 @dataclass(frozen=True)
@@ -331,7 +323,7 @@ def check_stop(ledger: Ledger) -> None:
 
 
 def budget(ledger: Ledger, snapshot: SwingAccount, decision_date: str, eval_dir: Path,
-           quote: Callable[[str], float], *, exclude: str = "") -> Budget:
+           quote: Callable[[str], float], *, exclude: str = "", bars: Path = Path("data")) -> Budget:
     """Retain pending fills across dates. Count submissions per decision session."""
     verify_identity(ledger, snapshot.identity)
     check_stop(ledger)
@@ -344,7 +336,7 @@ def budget(ledger: Ledger, snapshot: SwingAccount, decision_date: str, eval_dir:
         raise ValueError("an execution is still waiting for its next open")
     with ledger:
         try:
-            pending, cash = swing_risk.review(ledger, snapshot, decision_date, eval_dir)
+            pending, cash = swing_risk.review(ledger, snapshot, decision_date, eval_dir, bars)
         except swing_risk.Breach as exc:
             _halt(ledger, str(exc))
     check_stop(ledger)
@@ -366,10 +358,11 @@ def budget(ledger: Ledger, snapshot: SwingAccount, decision_date: str, eval_dir:
                 if not positive_amount(mark):
                     raise ValueError("no current price for a pending purchase")
                 cash -= cost
-                # One price for the whole symbol: the account's own mark may be older.
-                mark = Fraction(str(mark))
-                held = Fraction(str(snapshot.position_shares.get(intent.symbol, 0))) * mark
-                exposure += shares * mark + held - values.get(intent.symbol, 0)
+                # One price for the whole symbol, whether the quote or the account's mark is newer.
+                held, marked = snapshot.position_shares.get(intent.symbol, 0), values.get(intent.symbol, 0)
+                mark = swing_risk.unit_value(mark, held, marked)
+                held = Fraction(str(held)) * mark
+                exposure += shares * mark + held - marked
                 if held:
                     values[intent.symbol] = held
             else:
@@ -416,9 +409,9 @@ def observe(ledger: Ledger, intent: Intent, snapshot: OrderSnapshot) -> Intent:
     approval_status = getattr(snapshot, "approval_status", None)
     raw_status = getattr(snapshot, "status", None)
     broker_id = getattr(snapshot, "broker_order_id", None)
-    size = _exact_float(getattr(snapshot, "order_quantity", None))
-    rate = _exact_float(getattr(snapshot, "conversion_price_usd", None))
-    amount = _exact_float(getattr(snapshot, "filled_quantity", None))
+    size = swing_risk.exact_float(getattr(snapshot, "order_quantity", None))
+    rate = swing_risk.exact_float(getattr(snapshot, "conversion_price_usd", None))
+    amount = swing_risk.exact_float(getattr(snapshot, "filled_quantity", None))
     sound = finite_amount(amount)
     executions = getattr(snapshot, "executions", None)
     confirmed = intent.filled_quantity or 0
@@ -437,7 +430,8 @@ def observe(ledger: Ledger, intent: Intent, snapshot: OrderSnapshot) -> Intent:
     trusted = ((broker_id is None) == (raw_status is None)
                and (approval_id is None) == (approval_status is None)
                and (broker_ok or broker_id is None) and (approval_ok or approval_id is None)
-               and (swing_risk.sized(intent, size, rate) if broker_id is not None
+               and (swing_risk.sized(intent.requested_quantity, intent.requested_notional_usd, size, rate)
+                    if broker_id is not None
                     else size is None and rate is None and not executions and sound and amount == 0)
                and intent.order_quantity in (None, size)
                and intent.conversion_price_usd in (None, rate)
@@ -550,9 +544,11 @@ def _check_source(ledger: Ledger, intent: Intent, snapshot: OrderSnapshot) -> No
     verify_identity(ledger, snapshot.identity)
     if (snapshot.client_order_id != intent.client_order_id
             or snapshot.symbol != intent.symbol or snapshot.side != intent.side
-            or isinstance(snapshot.requested_notional_usd, bool)
-            or snapshot.requested_notional_usd != (
-                intent.requested_notional_usd if intent.requested_quantity is None else None)):
+            or not (snapshot.requested_notional_usd is None if intent.requested_quantity is not None
+                    else finite_amount(snapshot.requested_notional_usd)
+                    # As written: a float can equal an integer that it is not written as.
+                    and Fraction(str(snapshot.requested_notional_usd))
+                    == Fraction(str(intent.requested_notional_usd)))):
         raise Foreign("broker returned a conflicting order identity")
 
 

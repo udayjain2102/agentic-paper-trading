@@ -98,13 +98,16 @@ Outside previews and reconciliation-only runs, the command requires the first
 regular session after the decision date to be open before saving an intent and
 again before dispatch. It also rechecks the confirmed session and account, and
 honors `HALT` in the working directory, project root or private state
-directory. It compares the configuration, record metadata and all decision
-inputs with the bytes read before planning. A change stops the batch even if it
-leaves a limit or signal unchanged. The limits, strategy and targets all come
-from private temporary copies of those same bytes, so a file that is swapped
-while it is read and then restored cannot affect an order. A missing
-`config.yaml` stops the command. The command rechecks realized loss after a
-sale. The session's order and new-position counts survive retries.
+directory. It compares the configuration, record metadata, decision inputs,
+paper returns and every file in the price cache with the bytes read before
+planning. A change stops the batch even if it leaves a limit or signal
+unchanged. The limits, strategy, targets and the comparison with paper all come
+from private temporary copies of those same bytes, so swapping one of these
+files while it is read and then restoring it cannot affect an order. The
+session opens are the exception: they may arrive during a batch, so they are
+read when needed. A missing `config.yaml` stops the command. The command
+rechecks realized loss after a sale. The session's order and new-position
+counts survive retries.
 
 An unknown, in-flight or partially filled order blocks further submissions.
 Reconciliation uses the mock-only logical `lookup_order(client_order_id)`
@@ -134,10 +137,11 @@ numbers. The event does not include the executions.
 A receipt that cannot be processed, because of a storage error, unsafe ledger
 file permissions or a number without an exact floating-point value, is tried
 once more. If that also fails, the order is marked `unreadable` and blocks
-until a person checks it, because no later receipt can show what was lost. The
-mark is separate from every quantity. If the ledger cannot be written at all,
-the command stops with an error. That receipt is then gone, as after a crash,
-and only the broker's next answer can show it again.
+until a person checks it, because no later receipt can show what was lost. A
+price with such a number rejects its order before it is sent. The mark is
+separate from every quantity. If the ledger cannot be written at all, the
+command stops with an error. That receipt is then gone, as after a crash, and
+only the broker's next answer can show it again.
 
 Trusted evidence is stored even when it cannot settle the order. Approval
 outcomes, final states and well-formed executions are remembered from the first
@@ -150,14 +154,15 @@ list of executions, which may be empty or incomplete. A receipt whose list is
 absent or malformed proves no final state.
 
 Fills only accumulate, so all trusted receipts of one order must fit a single
-history. If receipts with the same approval resolve an order, the same receipts
-in another sequence never halt it. Receipts that disagree about the approval
-prove nothing against each other: the first one decides, and the others only
-block. A list is complete when it adds up to the reported fill. A final receipt
-that contradicts itself, such as one listing more than its fill, one without a
-usable fill or a canceled order with nothing left to cancel, proves no final
-state: its executions are kept, and it only blocks. These contradictions halt
-the simulation:
+history, apart from the exceptions below. If receipts with the same identity,
+approval and conversion resolve an order, the same receipts in another sequence
+never halt it. Receipts that disagree about any of these prove nothing against
+each other: the first one decides, and the others only block. A list is
+complete when it adds up to the reported fill. A final receipt that contradicts
+itself, such as one listing more than its fill, one without a usable fill or a
+canceled order with nothing left to cancel, proves no final state: its
+executions are kept, and it only blocks. These contradictions halt the
+simulation:
 
 - a changed execution, or one reused for another order;
 - executions that together exceed the ordered shares, or the final quantity;
@@ -170,12 +175,19 @@ the simulation:
 
 Everything a late or stale report could explain only blocks: stale open states,
 missing details, older complete lists, lists ahead of the reported fill, and
-late or swapped approvals.
+late or swapped approvals. This assumes that the fill and the list in one
+receipt describe the same moment. If an old fill of 0.4 shares came with a list
+of other executions that also add up to 0.4, two complete lists would
+contradict each other and the halt would be permanent. Whether the real broker
+rules that out is unverified and must be settled before real use.
 
-One contradiction is accepted: a partial fill that no combination of the final
-executions could have produced, such as 0.2 shares reported before a single
-execution of 0.4. The final executions still decide the shares and dollars, and
-the account must agree with them.
+Contradictions that rest on incomplete details are accepted. One is a partial
+fill that no combination of the final executions could have produced, such as
+0.2 shares reported before a single execution of 0.4. Another is an incomplete
+list that does not fit a complete one: a fill of 0.6 shares that lists only
+execution A of 0.4, then the same fill listing Z of 0.4 and B of 0.2, and a
+final 1.0 listing all three. In both, the final executions still decide the
+shares and dollars, and the account must agree with them.
 
 A cancellation retains any executed portion. The account is reconciled against
 stored executions rather than broker-supplied booking claims. For every symbol,
@@ -184,25 +196,30 @@ total without its newest ones: executions from the session after this decision
 that no earlier account has reflected. Cash must then equal the opening cash
 plus the reflected executions and fees within one cent, plus half a cent for
 each of those executions, because a broker may book each one in whole cents.
-That booking is an assumption. The lower cash figure is always the one used.
-Shares moving without the matching cash, or the reverse, block the run, as does
-a fill still missing once its own session is the decision session. The
-allowance grows with every execution, so a small unrelated amount can pass
-unnoticed: after 100 executions, anything below $0.51. Pending buys reserve
-their actual cost, fees and half a cent for each execution from cash. They
-count toward exposure at the current quote, and so do shares of the same symbol
-already held. Without a quote the run blocks. An execution seen in the account
-is recorded permanently and can never count as pending again. Even a reflected
-sale cannot fund a new buy during that batch: purchases and their fees must fit
-in the cash it opened with.
+That booking is an assumption. Above about $70 trillion, neighboring floats are
+more than a cent apart, and one such step is allowed as well. The lower cash
+figure is always the one used. Shares moving without the matching cash, or the
+reverse, block the run, as does a fill still missing once its own session is
+the decision session. The allowance grows with every execution, so a small
+unrelated amount can pass unnoticed: after 100 executions, anything below
+$0.51. Pending buys reserve their actual cost, fees and half a cent for each
+execution from cash. They count toward exposure at the current quote or the
+account's mark per share, whichever is higher, and so do shares of the same
+symbol already held. Without a quote the run blocks. An execution seen in the
+account is recorded permanently and can never count as pending again. Even a
+reflected sale cannot fund a new buy during that batch: purchases and their
+fees must fit in the cash it opened with.
 
 A pending sale blocks new buys because its realized loss is not yet known. A
 statement from before the sale could match the shares and cash after it and
 still lack that loss. So every statement must carry a time inside the session
-being traded, no earlier than the last one used. One that shows an execution
-for the first time must be later. An order is sent only after a statement that
-includes every earlier trade of its symbol, and a symbol trades one way in a
-session. A later statement with matching shares therefore includes the sale.
+being traded, no earlier than the last one used. The simulated broker has no
+clock of its own, because one that restarts with the process would make a later
+statement look old. Whoever simulates the account supplies the time. One that
+shows an execution for the first time must be later. An order is sent only
+after a statement that includes every earlier trade of its symbol, and a symbol
+trades one way in a session. A later statement with matching shares therefore
+includes the sale.
 
 SQLite commits each transition with its audit event. The JSON Lines export
 defaults to `~/.rhagent/swing/swing_trades.jsonl`. An export failure stops the
@@ -218,14 +235,25 @@ at the sixth decimal. It reads that price before the final checks and fills at
 it, so nothing is read between those checks and the order. An order without a
 quote, or one too small to buy any shares, is rejected before anything is
 stored. So is a purchase whose rounded shares would cost more than 0.5% above
-the order. The other orders continue and a rerun can try it again. A receipt
-for a broker order must carry that quantity and price. Because the real
-rounding is unknown, any quantity that differs by strictly less than one
-millionth of a share is accepted. Both are pinned from the first receipt with a
-recognized state, and a missing, inconsistent or changed conversion blocks the
+the order, and one whose price or shares do not belong to the order that was
+checked. The other orders continue and a rerun can try it again. That
+conversion is only simulated: the ledger does not store it or compare it with
+the receipt. A receipt for a broker order must report its own quantity, and for
+a purchase its own conversion price. The two must fit the order's dollars.
+Because the real rounding is unknown, any quantity that differs by strictly
+less than one millionth of a share is accepted. The first receipt with a
+recognized state pins both, even if the price is not the one read before
+dispatch, and a missing, inconsistent or changed conversion then blocks the
 run. An order is complete when its filled shares equal its ordered shares.
-Shares are added as exact decimals, so nothing is rounded away. The real
-broker's rounding, and whether it reports either number, are unverified.
+Shares are added as exact decimals, so nothing is rounded away. A statement
+writes each holding as a float, so a ledger only opens with holdings of up to a
+billion shares in whole millionths, and with at most a trillion dollars in cash
+and positions. A purchase that would leave any other holding is rejected before
+it is sent. Within those limits a statement can write every holding that a fill
+in whole millionths leaves. A real broker that filled in finer parts could
+leave one that no statement writes exactly, and that would block the ledger.
+The real broker's rounding, and whether it reports either number, are
+unverified.
 
 Dollars come from the executions. A purchase can therefore cost slightly more
 or less than its order. Its cost with fees may exceed the order by at most
@@ -237,17 +265,24 @@ reconstructed from the opening cash and every execution, so a rounded statement
 adds none. Cash, allocations and trims stay exact fractions until the final
 rounding down. Within the limit no purchase, including the last one, can spend
 more than the batch opened with, apart from the half cent per execution that
-whole-cent booking may add to the last one. A purchase that breaks the limit
-halts the simulation. That limit also catches a wrong conversion that buys too
-many shares at fair prices. It adds up every trusted execution seen so far and
-does not wait for the next open.
+whole-cent booking may add to the last one. If that takes the reported cash
+below zero, purchases stay blocked but sales continue. A purchase that breaks
+the limit halts the simulation. That limit also catches a wrong conversion that
+buys too many shares at fair prices. It adds up every trusted execution seen so
+far and does not wait for the next open.
 
 Within a batch, the dollars actually paid, plus fees, reduce the cash left for
 the next buy. Exposure is measured differently: it is the current market value
 of the shares, and never less than the opening exposure plus the dollars the
-batch has paid. It is added up exactly, so rounding can neither hide an amount
-above the limit nor refuse one that just fits. An overrun blocks the next buy
-if it no longer fits the limits.
+batch has paid. The new purchase is added to the higher of the two. It is added
+up exactly, so rounding can neither hide an amount above the limit nor refuse
+one that just fits. Once a purchase has a price, its rounded shares and those
+of the same symbol already held count at that price or the account's mark per
+share, whichever is higher. The purchase never counts for less than its
+dollars. One that would fill the limit can therefore be refused. The per-trade
+limit applies to the order's dollars, so a purchase may cost up to 0.5% more
+than that limit. An overrun blocks the next buy if it no longer fits the
+limits.
 
 An exit sells the entire holding, including a remainder below the minimum
 trade. A trim is cut down to six decimals. A changed price alone does not

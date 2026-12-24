@@ -26,6 +26,10 @@ MAX_SLIPPAGE = Fraction(5, 1000)
 MAX_LAG = Fraction(1, 100)
 # Assumption: a broker may book each execution in whole cents, up to this much off.
 HALF_CENT = Fraction(1, 200)
+# Millionths of a share up to this many have at most 15 digits, which every float keeps. So whatever
+# part of an order fills, a statement can still write the holding. Below this many dollars it can
+# write every cent, with room to grow tenfold.
+MAX_SHARES, MAX_DOLLARS = 10**9, 10**12
 # Apart from the price cache, which must end on the decision day until that whole session is over.
 OPENS = Path("state/swing_opens")
 
@@ -37,6 +41,23 @@ class Breach(ValueError):
 def _number(amount):
     # Compare the written decimal amounts, including exactly 50 and 100 basis points.
     return Fraction(str(amount))
+
+
+def exact_float(value):
+    """A broker's whole number as a float, or refuse one that no float equals and is written as.
+
+    Neither SQLite nor a comparison with a float could be trusted with it.
+    """
+    if not isinstance(value, int) or isinstance(value, bool):
+        return value
+    if not finite_amount(value) or float(value) != value or _number(float(value)) != value:
+        raise ValueError("broker number has no exact float")
+    return float(value)
+
+
+def writable(shares: Fraction) -> bool:
+    """Can a statement write this holding, and any part of it in millionths?"""
+    return shares <= MAX_SHARES and (shares * 1_000_000).denominator == 1
 
 
 def stored(exact: Fraction, *, up: bool) -> float:
@@ -58,6 +79,12 @@ def affordable(cash: Fraction) -> float:
     return cut(max(Fraction(0), cash) / (1 + MAX_SLIPPAGE))
 
 
+def unit_value(price, held, marked) -> Fraction:
+    """What one share counts for: this price or the account's own mark per share, whichever is higher."""
+    price, held = _number(price), _number(held)
+    return max(price, _number(marked) / held) if held else price
+
+
 def _dated(folder: Path, symbol: str, columns: list[str]) -> pd.DataFrame:
     if not re.fullmatch(r"[A-Z]{1,5}", symbol):
         raise ValueError("invalid position symbol")
@@ -71,8 +98,8 @@ def _opens(symbol: str) -> pd.Series:
     return opens
 
 
-def _prices(symbol: str) -> pd.DataFrame:
-    frame = _dated(Path("data"), symbol, ["open", "high", "low", "close", "volume"])
+def _prices(symbol: str, bars: Path) -> pd.DataFrame:
+    frame = _dated(bars, symbol, ["open", "high", "low", "close", "volume"])
     if any(dtype.kind not in "iuf" for dtype in frame.dtypes) or not _valid_prices(frame):
         raise ValueError("invalid swing reference prices")
     return frame
@@ -120,14 +147,14 @@ def reference_open(symbol: str, decision_date: str) -> Fraction | None:
         return None
 
 
-def sized(intent, quantity, price) -> bool:
+def sized(ordered, dollars, quantity, price) -> bool:
     """Do the broker's shares follow from the order? A buy converts its dollars at one price."""
     if not positive_amount(quantity):
         return False
-    if intent.requested_quantity is not None:
-        return quantity == intent.requested_quantity and price is None
+    if ordered is not None:
+        return quantity == ordered and price is None
     return positive_amount(price) and abs(
-        _number(quantity) - _number(intent.requested_notional_usd) / _number(price)) < Fraction(1, 1_000_000)
+        _number(quantity) - _number(dollars) / _number(price)) < Fraction(1, 1_000_000)
 
 
 def unexplained(executions: tuple[Execution, ...], quantity) -> Fraction:
@@ -212,7 +239,7 @@ def cost_breach(intent, rows, reference: Fraction | None) -> str | None:
 
 
 def review(db: sqlite3.Connection, snapshot: SwingAccount, decision: str,
-           record: Path) -> tuple[dict, Fraction]:
+           record: Path, bars: Path = Path("data")) -> tuple[dict, Fraction]:
     """Infer which executions the account reflects, then measure performance.
 
     Returns {client_order_id: (shares, highest cost)} for the purchases and sales still pending,
@@ -241,6 +268,11 @@ def review(db: sqlite3.Connection, snapshot: SwingAccount, decision: str,
         # Starting anywhere else could wait forever for the return of the first day.
         if xcals.get_calendar("XNYS").previous_session(decision) not in read_returns(record):
             raise ValueError("paper record has no return for the session before the start")
+        if snapshot.account.buying_power_usd < 0:
+            raise ValueError("a ledger cannot start with negative cash")
+        if (_number(snapshot.account.buying_power_usd) + _number(snapshot.account.total_position_value_usd)
+                > MAX_DOLLARS or not all(writable(_number(q)) for q in shares.values())):
+            raise ValueError("a ledger cannot start with amounts that later statements may not write exactly")
         db.execute("INSERT INTO swing_start VALUES (?, ?, ?, ?, ?)",
                    (decision, record.name, snapshot.account.buying_power_usd, json.dumps(shares), as_of))
         return {}, _number(snapshot.account.buying_power_usd)
@@ -279,7 +311,9 @@ def review(db: sqlite3.Connection, snapshot: SwingAccount, decision: str,
             cash += signed * price + fee
     reported = _number(snapshot.account.buying_power_usd)
     booked = [(execution,) for execution, order in stored if order not in pending]
-    if abs(cash - reported) >= Fraction(1, 100) + len(booked) * HALF_CENT:
+    # Above about $70 trillion floats are more than a cent apart, so no statement is closer than one step.
+    step = Fraction(math.ulp(snapshot.account.buying_power_usd))
+    if abs(cash - reported) >= Fraction(1, 100) + len(booked) * HALF_CENT + (step if step > Fraction(1, 100) else 0):
         raise ValueError("cash disagrees with the executions the shares reflect")
     # A statement from before a sale can match the shares and cash after it, yet lack its loss.
     # Every order follows a statement that reflects all earlier trades of its symbol, which trades
@@ -292,11 +326,11 @@ def review(db: sqlite3.Connection, snapshot: SwingAccount, decision: str,
     if last and decision < last:
         raise ValueError("swing performance history is ahead of this session")
     if start["day"] != decision:
-        _performance(db, start["day"], decision, record, opening, fills)
+        _performance(db, start["day"], decision, record, bars, opening, fills)
     return pending, min(cash, reported)
 
 
-def _performance(db, start, decision, record, opening, fills):
+def _performance(db, start, decision, record, bars, opening, fills):
     """Pair each forward return dated t with the execution session t+1."""
     days = xcals.get_calendar("XNYS").sessions_in_range(start, decision)
     paper = read_returns(record)
@@ -309,7 +343,7 @@ def _performance(db, start, decision, record, opening, fills):
             if not qty:
                 continue
             if symbol not in prices:
-                prices[symbol] = _prices(symbol)
+                prices[symbol] = _prices(symbol, bars)
             if day not in prices[symbol].index:
                 raise ValueError("missing closing price for deployed capital")
             total += qty * _number(prices[symbol].at[day, "close"])
