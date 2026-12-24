@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ from shutil import copyfile
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from rhagent import checkpoints as cp
@@ -23,6 +25,11 @@ FORWARD = {
     "agent": ("--engine", "agent", "--eval-id", "agent"),
     "agent_ctx": ("--engine", "agent", "--eval-id", "agent_ctx", "--market-context"),
 }
+# Yahoo can serve a settled session with an empty close (2026-12-16 and
+# 2026-12-23, every symbol). A rerun is never checkpoint evidence, so wait
+# inside the first attempt. All refreshing ends within 75 minutes, which leaves
+# the 6h job its worst model catch-up (about 270 minutes) and time to persist.
+REFRESH_BUDGET = 75 * 60
 PERSIST = re.compile(
     r"data/[A-Z][A-Z0-9.-]{0,14}\.csv|journal/(?:paper_account\.json|paper_orders\.jsonl|"
     r"agent_memory(?:_archive)?\.md|forward/(?:mean_reversion(?:_real)?|agent(?:_ctx)?)/"
@@ -51,7 +58,8 @@ def _restore(repo: Path, base: str, state: Path, index: str) -> None:
     (state / "HALT").symlink_to(repo / "HALT")
 
 
-def _invoke(repo: Path, state: Path, module: str, *args: str) -> bool:
+def _invoke(repo: Path, state: Path, module: str, *args: str,
+            timeout: float | None = None) -> bool:
     env = {k: v for k, v in os.environ.items()
            if k not in {"GH_TOKEN", "GITHUB_TOKEN", "NVIDIA_API_KEY", "ROBINHOOD_MCP_TOKEN",
                         "ROBINHOOD_MCP_URL", "VERCEL_TOKEN"}}
@@ -63,19 +71,34 @@ def _invoke(repo: Path, state: Path, module: str, *args: str) -> bool:
     if "--engine" in args:
         env["NVIDIA_API_KEY"] = os.environ["NVIDIA_API_KEY"]
     print(f"== {module} {' '.join(args)} ==", flush=True)
-    proc = subprocess.run([sys.executable, "-m", f"rhagent.{module}", *args], cwd=state, env=env)
-    if proc.returncode:
+    try:
+        ok = not subprocess.run([sys.executable, "-m", f"rhagent.{module}", *args],
+                                cwd=state, env=env, timeout=timeout).returncode
+    except subprocess.TimeoutExpired:
+        ok = False
+    if not ok:
         print(f"!! {module} failed, preserving other progress", file=sys.stderr)
-    return proc.returncode == 0
+    return ok
 
 
 def _tick(repo: Path, state: Path, days: int) -> tuple[dict, dict, bool]:
     ticks = dict.fromkeys(cp.RECORDS, "skipped")
     receipt = state / "coverage.json"
-    ok = _invoke(repo, state, "refresh", "--fetch", "--cache-dir", "data",
-                 "--days", str(days), "--coverage-out", str(receipt))
+    wait = float(os.getenv("REFRESH_WAIT", "900"))
+    deadline = time.monotonic() + float(os.getenv("REFRESH_BUDGET", REFRESH_BUDGET))
+    today = datetime.now(timezone.utc).date().isoformat()
+    while True:
+        receipt.unlink(missing_ok=True)
+        ok = _invoke(repo, state, "refresh", "--fetch", "--cache-dir", "data",
+                     "--days", str(days), "--coverage-out", str(receipt),
+                     timeout=deadline - time.monotonic())
+        if ok or time.monotonic() + wait >= deadline:
+            break
+        print(f"Incomplete refresh. Trying again in {wait:.0f}s.", file=sys.stderr, flush=True)
+        time.sleep(wait)
     coverage = json.loads(receipt.read_text()) if receipt.exists() else {}
-    if not ok or not coverage.get("expected"):
+    # A wait past midnight UTC would settle, and judge, a later session.
+    if not ok or not coverage.get("expected") or coverage.get("date") != today:
         print("Incomplete refresh. All ticks skipped.", file=sys.stderr)
         return ticks, coverage, False
 

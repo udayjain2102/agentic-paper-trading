@@ -52,7 +52,8 @@ def job(tmp_path, monkeypatch):
     modules.mkdir(parents=True)
     (modules / "__init__.py").touch()
     common = '''
-import json, os, sys
+import json, os, sys, time
+from datetime import datetime, timezone
 from pathlib import Path
 with Path(os.environ["LOG"]).open("a") as f:
     print(Path(__file__).stem, *sys.argv[1:], file=f)
@@ -65,10 +66,14 @@ assert os.getenv("LIVE") != "true"
 assert "NVIDIA_API_KEY" not in os.environ
 assert "2027-02-01" in Path("data/AAA.csv").read_text()
 p = Path(sys.argv[sys.argv.index("--coverage-out") + 1])
-p.write_text(json.dumps({"date":"2027-02-02","expected":"2027-02-01",
+assert not p.exists(), "receipt left by an earlier attempt"
+today = datetime.now(timezone.utc).date().isoformat()
+p.write_text(json.dumps({"date":os.getenv("RECEIPT_DATE", today),"expected":"2027-02-01",
              "counts":{"AAA":1}, "latest":{"AAA":"2027-02-01"},
              "received":{"AAA":"2027-02-01"}}))
-if os.getenv("STALE"):
+time.sleep(float(os.getenv("HANG", "0")))
+calls = [line.split()[0] for line in Path(os.environ["LOG"]).read_text().splitlines()]
+if calls.count("refresh") <= int(os.getenv("STALE", "0")):
     raise SystemExit(1)
 ''')
     (modules / "forward.py").write_text(common + '''
@@ -100,7 +105,7 @@ if os.getenv("FAIL_PAPER"):
         env = {**os.environ, "GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "42",
                "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": code,
                "GITHUB_EVENT_NAME": "schedule", "LOG": str(log), "GITHUB_TOKEN": "test-token",
-               "LIVE": "true", "PYTHONPATH": str(repo / "src"),
+               "REFRESH_WAIT": "0", "LIVE": "true", "PYTHONPATH": str(repo / "src"),
                "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
                "TMPDIR": str(tmp_path), **overrides}
         return subprocess.run(["bash", str(ROOT / "scripts" / "paper_cron.sh")], cwd=repo, env=env,
@@ -114,7 +119,12 @@ if os.getenv("FAIL_PAPER"):
     ({"NVIDIA_API_KEY": "fake"}, 0, "ok ok ok", 6),
     ({"NVIDIA_API_KEY": "fake", "FAIL_AGENT": "1"}, 1, "ok failed ok", 6),
     ({"NVIDIA_API_KEY": "fake", "FAIL_PAPER": "1"}, 1, "ok ok ok", 6),
-    ({"STALE": "1"}, 1, "skipped skipped skipped", 1),
+    # Yahoo can publish a settled session late. Wait for it within the budget.
+    ({"STALE": "2", "NVIDIA_API_KEY": "fake"}, 0, "ok ok ok", 8),
+    ({"STALE": "1", "REFRESH_WAIT": "9000"}, 1, "skipped skipped skipped", 1),
+    ({"HANG": "30", "REFRESH_BUDGET": "5"}, 1, "skipped skipped skipped", 1),
+    # A wait past midnight UTC settles a different session. Never tick on it.
+    ({"RECEIPT_DATE": "2999-01-01"}, 1, "skipped skipped skipped", 1),
 ])
 def test_scheduled_run_persists_even_without_changes(job, env, expected_exit, ticks, calls):
     repo, log, execute, code, base = job
@@ -127,9 +137,10 @@ def test_scheduled_run_persists_even_without_changes(job, env, expected_exit, ti
     assert list(recorded.values()) == ticks.split() and coverage["counts"] == {"AAA": 1}
     lines = log.read_text().splitlines()
     assert len(lines) == calls
-    if calls > 1:
-        assert "--cost-bps 1 --fill-mode close" in lines[1]
-        assert "--eval-id mean_reversion_real --cost-bps 7 --fill-mode next_open" in lines[2]
+    ran = [line for line in lines if not line.startswith("refresh ")]
+    if ran:
+        assert "--cost-bps 1 --fill-mode close" in ran[0]
+        assert "--eval-id mean_reversion_real --cost-bps 7 --fill-mode next_open" in ran[1]
     assert (repo / "journal" / "paper_account.json").read_text() == "real local account must survive"
     assert (repo / "data" / "AAA.csv").read_text() == "local cache"
     assert git(repo, "status", "--porcelain", "--untracked-files=no") == ""

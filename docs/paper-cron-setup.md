@@ -32,7 +32,10 @@ deployment step needs `VERCEL_TOKEN`. Without it deployment is skipped.
 1. `scripts/paper_cron.sh` starts the Python collector. It restores only
    permitted cache and journal files to a temporary directory, leaving
    the local checkout alone. It checks settled prices for the entire
-   configured universe. An incomplete refresh skips all ticks.
+   configured universe. Yahoo can publish a settled close late, so an
+   incomplete refresh is retried every 15 minutes within a 75-minute limit.
+   If it is still incomplete, or finishes on a later UTC day, all ticks are
+   skipped and the next run catches up.
 2. After refresh, each record can succeed or fail independently. A model
    outage can leave valid failed decisions for later retries. A complete
    staged update interrupted during replacement is finished before saving.
