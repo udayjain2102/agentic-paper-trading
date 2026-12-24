@@ -55,6 +55,7 @@ class Order:
     symbol: str
     side: str  # "buy" | "sell"
     notional_usd: float
+    quantity: float | None = None  # exact shares to sell; the dollars are then only an estimate
 
 
 @dataclass
