@@ -1,6 +1,7 @@
 """Data-feed fault injection. A bad refresh must never turn into a fresh tick."""
 from datetime import date
 import json
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -148,3 +149,23 @@ def test_scheduled_refetch_cannot_remove_a_previously_settled_date(tmp_path):
     assert refresh.fetch_and_update(tmp_path, ["AAA"], today=DAY, received={},
                                     fetch_raw=lambda *a: payload) == {"AAA": 0}
     assert path.read_bytes() == prior
+
+
+def test_receipt_interrupted_mid_write_is_never_visible(tmp_path, monkeypatch):
+    receipt = tmp_path / "coverage.json"
+    monkeypatch.setattr(refresh, "fetch_and_update", lambda *a, **k: {})
+    monkeypatch.setattr(refresh, "coverage", lambda *a: ({"date": LATEST}, True))
+    args = ["--fetch", "--cache-dir", str(tmp_path), "--coverage-out", str(receipt)]
+    write = Path.write_text
+
+    def killed(path, text, *a, **k):
+        write(path, text[:5])
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", killed)
+        with pytest.raises(KeyboardInterrupt):
+            refresh.main(args)
+    assert not receipt.exists()
+    assert refresh.main(args) == 0
+    assert json.loads(receipt.read_text()) == {"date": LATEST}
