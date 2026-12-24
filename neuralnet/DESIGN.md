@@ -190,3 +190,20 @@ improve the main result.
 A pass would be exploratory, since B6 was picked after seeing these same years. It would not
 show a profit or open the exam. If it fails, B6 is retired and learning stays suspended with
 all 13 slots kept. Either way the next priority is a history that includes delisted companies.
+
+### Result: drop
+
+Run `7429eb1f`, 2026-12-24, on commit `d9a9cbd0`. `verdict.py` accepted it. The frozen network and
+ridge equal `f7f0191e` in all 452 weeks. Mean weekly rank correlation, 2016 to 2024:
+
+| Comparison | Mean | 95% interval | One-sided 95% lower bound | Above zero? |
+|---|---|---|---|---|
+| Learn minus frozen | -0.0009 | -0.0029 to 0.0010 | -0.0026 | no |
+| Learn minus ridge | 0.0126 | -0.0002 to 0.0258 | 0.0018 | yes |
+| Learn | 0.0274 | 0.0148 to 0.0399 | 0.0168 | yes |
+
+The shuffled control scored 0.0001 (-0.0098 to 0.0101), so it needed no extra seeds. The top-20
+portfolio trailed the average stock after costs in every mode: learn by 5.6% a year, frozen by
+8.2%, ridge by 7.6% and shuffled by 9.2%. That can't change the verdict.
+
+B6 is retired. Learning stays suspended, with 7 recipe slots used and 13 left.
