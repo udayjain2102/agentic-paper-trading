@@ -64,17 +64,24 @@ def _recent_resolved(panel: data.Panel, now: int, back: int = 8, stride: int = 1
     return days[np.isin(q, np.unique(q)[-back:])][::stride]
 
 
+def _check_replay(panel: data.Panel, q0: int, seen: list, back: int, stride: int) -> None:
+    """Derive the due sessions apart from _recent_resolved. A wrong one can leave every count unchanged."""
+    quarter, t = _quarter_keys(panel.dates), np.arange(len(panel.dates))
+    # Bought at t + 1 and sold at t + 6, which must have opened before the update.
+    due = t[(t >= data.LOOKBACK - 1) & (t + data.HORIZON + 1 < q0) & (quarter >= quarter[q0] - back)][::stride]
+    if seen != [day for day in due if np.isfinite(panel.target[day]).any()]:
+        raise ValueError("an update did not train on exactly the sessions due")
+
+
 def _replay_counts(updates) -> dict:
     """Sessions each update trained on, and how many before the last update none of them used."""
-    if not updates:
-        return {"sessions": [], "omitted": 0}
-    seen = np.unique(np.concatenate([days for _, days in updates]))
+    seen = sorted({t for _, days in updates for t in days})
     return {"sessions": [len(days) for _, days in updates],
-            "omitted": int(updates[-1][0] - seen[0] - len(seen))}
+            "omitted": int(updates[-1][0] - seen[0] - len(seen)) if seen else 0}
 
 
 def fit(model, panel: data.Panel, days, *, epochs: int, lr: float, seed: int,
-        max_names: int | None = 768, shuffle: bool = False, verbose=False):
+        max_names: int | None = 768, shuffle: bool = False, verbose=False, seen: list | None = None):
     import torch
     from net import ic_loss
 
@@ -106,6 +113,8 @@ def fit(model, panel: data.Panel, days, *, epochs: int, lr: float, seed: int,
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
+            if seen is not None:
+                seen.append(int(t))
         if verbose:
             print(f"epoch={epoch + 1}/{epochs} elapsed={time.monotonic() - start:.1f}s", flush=True)
     return model
@@ -212,9 +221,11 @@ def walk_forward(panel: data.Panel, *, mode: str, seeds, last_test, first_test="
                 days = _recent_resolved(panel, q0 - 1, replay_quarters, stride)
                 update_seed = seed + 1000003 * qi if fresh_seeds else seed
                 if len(days):
-                    fit(model, panel, days, epochs=1, lr=fine_tune_lr, seed=update_seed, **settings)
+                    seen = []
+                    fit(model, panel, days, epochs=1, lr=fine_tune_lr, seed=update_seed, seen=seen, **settings)
                     if updates is not None:
-                        updates.append((q0, days))
+                        _check_replay(panel, q0, sorted(seen), replay_quarters, stride)
+                        updates.append((q0, sorted(seen)))
             for t in idxs:
                 names = np.flatnonzero(panel.eligible[t])
                 if not len(names):
@@ -312,8 +323,10 @@ def main(argv=None) -> None:
             scored = np.isfinite(scores)
             np.save(out / f"scores_{mode}.npy", scores.astype(np.float16))
             metrics = evaluate.report(scores, panel, first_test=first, last_test=last)
-            metrics["ic_by_seed"] = [float(evaluate.weekly_ic(s, panel, first_test=first, last_test=last)[1].mean())
-                                     for s in seeds]
+            by_seed = [evaluate.weekly_ic(s, panel, first_test=first, last_test=last) for s in seeds]
+            if any(evaluate._weekly(*weeks)["dates"] != metrics["ic_weekly"]["dates"] for weeks in by_seed):
+                raise ValueError(f"a {mode} seed lacks a score for some week")
+            metrics["ic_by_seed"] = [float(values.mean()) for _, values in by_seed]
             reports[mode] = metrics
             print(f"{mode} ic_mean={metrics['ic_mean']} ic_ci95={metrics['ic_ci95']} "
                   f"ic_newey_west_t={metrics['ic_newey_west_t']} top_k={metrics['top_k']}", flush=True)

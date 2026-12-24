@@ -48,7 +48,7 @@ The tests use synthetic panels only; they do not read `data/`.
 
 Match the `started` and `finished` or `failed` lines in `runs.jsonl` by run ID. Each includes settings, the hypothesis, Git revision and SHA-256 hashes of the Python modules and panel. An unmatched start can indicate an interrupted process.
 
-The finished line gives weekly rank correlations (IC), a block-bootstrap interval, a Newey-West t-statistic, yearly results and top-20 returns after costs under both stopped-stock assumptions. Paired IC differences for learn versus frozen, learn versus ridge and frozen versus ridge are included when both modes ran. A run fails if its modes score different stocks or weeks. `replay` counts, for each seed, the sessions each update trained on and those that none used.
+The finished line gives weekly rank correlations (IC), a block-bootstrap interval, a Newey-West t-statistic, yearly results and top-20 returns after costs under both stopped-stock assumptions. Paired IC differences for learn versus frozen, learn versus ridge and frozen versus ridge are included when both modes ran. A run fails if its modes score different stocks or weeks, if one seed lacks a week, or if an update trains on any session but those due. `replay` counts, for each seed, the sessions each update trained on and those that none used.
 
 `train.py` refuses any panel except the one whose SHA-256 is in `data.py`. After an intended rebuild, update that constant.
 

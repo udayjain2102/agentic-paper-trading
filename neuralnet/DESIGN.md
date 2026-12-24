@@ -156,14 +156,14 @@ The primary measure is the mean weekly difference in rank correlation, learn min
 blocks, 5,000 resamples, seed 0): learn minus frozen, learn minus ridge, and learn itself.
 `verdict.py` applies the rule. It first refuses a run with other settings, another panel,
 missing, unequal or nonfinite weeks, a missing seed, summaries that don't match their weeks,
-anything but 35 updates per seed of learn and shuffled with 210 sessions omitted (none for the
-other two), a frozen network or ridge that differs from `f7f0191e` in any week, or a learning
-network that differs from its frozen twin before the first update, or never does. A broken run
-is neither a pass nor a rejection. If the run stops early or is refused, find and record the
-cause, fix only that, and repeat the same command. No setting or rule may change, whatever the
-unfinished run showed. The first run that `verdict.py` accepts is final. Eight and sixteen-week
-blocks, a 0.0025 lower bound from 50,000 resamples, results by year and seed, turnover and net
-excess are reported and can't change the verdict.
+any seed of learn or shuffled whose 35 updates didn't train on exactly the scheduled sessions
+(none for the other two), a frozen network or ridge that differs from `f7f0191e` in any week,
+or a learning network that differs from its frozen twin before the first update, or never does.
+A broken run is neither a pass nor a rejection. If the run stops early or is refused, find and
+record the cause, fix only that, and repeat the same command. No setting or rule may change,
+whatever the unfinished run showed. The first run that `verdict.py` accepts is final. Eight and
+sixteen-week blocks, a 0.0025 lower bound from 50,000 resamples, results by year and seed,
+turnover and net excess are reported and can't change the verdict.
 
 What the test can see: about 0.0031 of extra correlation at 80% power, 11% more than the frozen
 network's 0.0283. Codex calls that possible but unlikely. Each update skips the last six
@@ -179,9 +179,10 @@ same side of zero (about one time in four by chance), there is no verdict until 
    resolved-label cutoffs and the scoring against genuine returns.
 3. Run 12 more shuffled seeds, 3 to 14, with the same recipe and code, and nothing else:
    `python train.py --modes shuffled --first-seed 3 --seeds 12 --replay-quarters 1`.
-4. Take the two-sided 95% interval of their averaged scores (four-week blocks, 5,000 resamples,
-   seed 0). `python verdict.py <run> <extra run>` releases the original verdict only if
-   it contains zero. Otherwise learning stays suspended until the cause is found.
+4. Take the two-sided 95% t interval of the 12 seed means (11 degrees of freedom), since the
+   question is luck between seeds on one fixed history. `python verdict.py <run> <extra run>`
+   releases the original verdict only if it contains zero. Otherwise learning stays suspended
+   until the cause is found. The weekly block interval of their average is reported only.
 
 No further seeds, other thresholds or repeat of an accepted run. This uses no slot and can't
 improve the main result.

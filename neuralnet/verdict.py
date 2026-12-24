@@ -14,7 +14,11 @@ LOCKED = dict(status="finished", panel_sha256=data.PANEL_SHA256, modes=MODES, se
               epochs=4, stride=1, lr=1e-3, fine_tune_lr=1e-4, first_test="2016-01-01",
               last_test="2024-12-31", fresh_seeds=False, all_names=False, replay_quarters=1)
 EXTRA = dict(LOCKED, modes=["shuffled"], seeds=list(range(3, 15)))
-WEEKS, UPDATES, OMITTED = 452, 35, 210
+WEEKS, OMITTED = 452, 210
+# NYSE sessions per quarter from 2016 Q1 to 2024 Q3, less the last six, not yet resolved.
+SESSIONS = [55, 58, 58, 57, 56, 57, 57, 57, 55, 58, 57, 57, 55, 57, 58, 58, 56, 57, 58, 58,
+            55, 57, 58, 58, 56, 56, 58, 57, 56, 56, 57, 57, 55, 57, 58]
+T_975 = 2.200985  # Student's t with 11 degrees of freedom
 BASELINE = "f7f0191ea06d4b1291b283f2c4497535"
 
 
@@ -33,8 +37,8 @@ def _checked(run: dict, locked: dict) -> dict:
         seeds = np.array(report["ic_by_seed"], dtype=float)
         if seeds.shape != (len(locked["seeds"]),) or not np.isfinite(seeds).all():
             raise ValueError(f"{mode} lacks a result for every seed")
-        want = (UPDATES, OMITTED) if mode in ("learn", "shuffled") else (0, 0)
-        if [(len(r["sessions"]), r["omitted"]) for r in replay] != [want] * len(seeds):
+        want = (SESSIONS, OMITTED) if mode in ("learn", "shuffled") else ([], 0)
+        if [(r["sessions"], r["omitted"]) for r in replay] != [want] * len(seeds):
             raise ValueError(f"{mode} did not make the scheduled updates")
     return weekly
 
@@ -74,7 +78,10 @@ def verdict(run: dict, baseline: dict, extra: dict | None = None) -> dict:
         evaluate.paired(metrics["learn"], extra["metrics"]["shuffled"])
         if extra["code_sha256"] != run["code_sha256"]:
             raise ValueError("the extra seeds ran on different code")
-        low, high = result["extra_seeds_ci95"] = evaluate.block_ci(more)[2]
+        means = np.array(extra["metrics"]["shuffled"]["ic_by_seed"])
+        half = T_975 * means.std(ddof=1) / len(means) ** 0.5
+        low, high = result["extra_seeds_ci95"] = (float(means.mean() - half), float(means.mean() + half))
+        result["extra_weeks_ci95"] = evaluate.block_ci(more)[2]  # reported only
         if not low <= 0 <= high:
             return dict(result, verdict="investigate: the extra shuffled seeds are not centred on zero")
     return dict(result, verdict="keep" if all(t["lower95"] > 0 for t in tests.values()) else "drop")

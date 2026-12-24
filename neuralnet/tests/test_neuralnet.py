@@ -493,7 +493,8 @@ def test_run_records_and_failure(modes, panel, tmp_path, monkeypatch, request):
     assert a["seeds"] == [0] and d["seeds"] == [3]
     assert np.load(tmp_path / "runs" / a["run_id"] / "scores_ridge.npy").dtype == np.float16
     none = {"sessions": [], "omitted": 0}
-    assert b["replay"] == {m: [{"sessions": [209], "omitted": 6} if m == "learn" else none] for m in modes}
+    # 209 sessions were scheduled, but only the 15 from session 253 on have an eligible stock.
+    assert b["replay"] == {m: [{"sessions": [15], "omitted": 6} if m == "learn" else none] for m in modes}
 
     def last_log():
         return json.loads((tmp_path / "runs.jsonl").read_text().splitlines()[-1])
@@ -503,6 +504,15 @@ def test_run_records_and_failure(modes, panel, tmp_path, monkeypatch, request):
         scores[270, 0] = np.nan if mode == modes[-1] else 0
         return scores
 
+    def constant_week(panel, *, mode, seeds, **kw):
+        scores = uneven(panel, mode="")
+        scores[263 + 5 * (seeds == [0])] = np.where(panel.eligible[0 + 300], 1.0, np.nan)
+        return scores
+
+    monkeypatch.setattr(train, "walk_forward", constant_week)
+    with pytest.raises(ValueError, match="lacks a score"):
+        train.main(args + ["--seeds", "2"])
+    assert last_log()["status"] == "failed"
     monkeypatch.setattr(train, "walk_forward", uneven)
     if len(modes) > 1:
         with pytest.raises(ValueError, match="scored different stocks"):
@@ -555,9 +565,11 @@ def _same(a, b):
 def test_updates_use_only_resolved_days_of_the_latest_quarters(cpu, year, monkeypatch, back, omitted):
     monkeypatch.setattr(train, "_score_day", lambda model, panel, t, names, device: np.zeros(len(names)))
     calls, made = {}, []
+    trainable = np.isfinite(year.target).any(axis=1)
     for mode in ("learn", "shuffled"):
         seen = calls[mode] = []
-        monkeypatch.setattr(train, "fit", lambda model, panel, days, **kw: seen.append((days, kw)))
+        monkeypatch.setattr(train, "fit", lambda model, panel, days, **kw: (
+            seen.append((days, kw)), kw.pop("seen", []).extend(t for t in days if trainable[t])))
         for seed in (0, 1):
             updates = []
             train.walk_forward(year, mode=mode, seeds=[seed], replay_quarters=back, updates=updates, **QUARTERS)
@@ -575,7 +587,7 @@ def test_updates_use_only_resolved_days_of_the_latest_quarters(cpu, year, monkey
         usable = [t for t in range(data.LOOKBACK - 1, q0) if t + 6 <= q0 - 1]
         recent = sorted({quarter[t] for t in usable})[-back:]
         want = [t for t in usable if quarter[t] in recent]
-        counts.append(len(want))
+        counts.append(int(trainable[want].sum()))
         for call in (learn[1 + i], learn[5 + i], shuffled[1 + i], shuffled[5 + i]):
             np.testing.assert_array_equal(call[0], want)
     for a, b in zip(learn, shuffled):
@@ -583,6 +595,22 @@ def test_updates_use_only_resolved_days_of_the_latest_quarters(cpu, year, monkey
     assert [c[1]["seed"] for c in learn] == [0] * 4 + [1] * 4
     assert [(c[1]["epochs"], c[1]["lr"]) for c in learn[:4]] == [(4, 1e-3)] + [(1, 1e-4)] * 3
     assert made == [{"sessions": counts, "omitted": omitted}] * 4
+
+
+@pytest.mark.parametrize("change", [
+    lambda days: [*days[:-1], days[-1] + 1],  # the first session whose outcome is not known yet
+    lambda days: [days[0] - 1, *days[1:]], lambda days: days[1:], lambda days: [*days, days[-1] + 1],
+    lambda days: [*days, days[-1]]])
+@pytest.mark.parametrize("stride", [1, 3])
+def test_an_update_on_a_wrong_session_stops_the_run(cpu, year, monkeypatch, change, stride):
+    monkeypatch.setattr(train, "_score_day", lambda model, panel, t, names, device: np.zeros(len(names)))
+    monkeypatch.setattr(train, "fit", lambda *args, seen=None, **kw: None if seen is None else seen.extend(args[2]))
+    run = dict(mode="learn", seeds=[0], replay_quarters=1, stride=stride, **QUARTERS)
+    train.walk_forward(year, updates=[], **run)
+    recent = train._recent_resolved
+    monkeypatch.setattr(train, "_recent_resolved", lambda *args: change(recent(*args)))
+    with pytest.raises(ValueError, match="exactly the sessions due"):
+        train.walk_forward(year, updates=[], **run)
 
 
 def test_prices_after_an_update_change_nothing_before_it(cpu, year, monkeypatch):
@@ -646,7 +674,10 @@ def test_shuffled_control_changes_only_the_order_of_the_targets(cpu, year, monke
     monkeypatch.setattr(net, "ic_loss", lambda s, y: (targets.append(y.tolist()), loss(s, y))[1])
     for shuffle in (False, True):
         torch.manual_seed(0)
-        train.fit(Ranker(), year, range(300, 310), epochs=1, lr=1e-4, seed=0, max_names=64, shuffle=shuffle)
+        trained = []  # the sessions before 253 have no eligible stock, so nothing trains on them
+        train.fit(Ranker(), year, [100, 101, *range(300, 310)], epochs=1, lr=1e-4, seed=0, max_names=64,
+                  shuffle=shuffle, seen=trained)
+        assert sorted(trained) == [*range(300, 310)]
     assert seen[:10] == seen[10:] and len(seen) == 20
     for a, b in zip(targets[:10], targets[10:]):
         assert a != b and sorted(a) == sorted(b)
@@ -692,7 +723,7 @@ def _b6r(gain=0.01, level=0.02, seeds=(-1, 1, 1)):
 
 
 def _finished(locked, values, seeds):
-    counts = {"sessions": [57] * 35, "omitted": 210}
+    counts = {"sessions": verdict.SESSIONS, "omitted": 210}
     none = {"sessions": [], "omitted": 0}
     run = dict(locked, code_sha256="code", metrics={
         m: dict(_arm(v), ic_by_seed=[0.01 * s for s in seeds]) for m, v in values.items()}, replay={
@@ -745,6 +776,7 @@ def _shift(run, mode, by):
     ("every seed", lambda r: r["metrics"]["shuffled"].update(ic_by_seed=[-0.01, 0.01])),
     ("every seed", lambda r: r["metrics"]["shuffled"].update(ic_by_seed=[-0.01, 0.01, float("nan")])),
     ("scheduled updates", lambda r: r["replay"]["learn"][2]["sessions"].pop()),
+    ("scheduled updates", lambda r: r["replay"]["learn"][1].update(sessions=[0] * 35)),
     ("scheduled updates", lambda r: r["replay"]["shuffled"][0].update(omitted=0)),
     ("scheduled updates", lambda r: r["replay"].update(frozen=r["replay"]["learn"])),
 ])
@@ -758,20 +790,24 @@ def test_a_broken_run_gets_no_verdict(match, damage):
 
 
 def test_a_suspicious_control_needs_twelve_more_seeds():
-    rng = np.random.default_rng(4)
-    noise = rng.normal(0, 0.02, 452)
-    noise -= noise.mean()
+    # Codex's rule: a t interval over the 12 seed means. Their weekly average is well above zero.
+    noise = np.random.default_rng(4).normal(0.01, 0.02, 452)
+    spread = np.array([-1, 1] * 6)
 
-    def extra(mean, **change):
-        return dict(_finished(verdict.EXTRA, {"shuffled": noise + mean}, [1] * 12), **change)
+    def extra(edge, **change):
+        """Seeds whose interval ends `edge` half-widths past zero."""
+        half = 2.200985 * np.std(spread, ddof=1) / np.sqrt(12)
+        return dict(_finished(verdict.EXTRA, {"shuffled": noise}, spread + edge * half), **change)
 
     run = _b6r()
     _shift(run, "shuffled", 0.01)  # skill in the average, although the seeds disagree
     for suspect in (run, _b6r(seeds=(1, 1, 1))):
         assert verdict.verdict(suspect, suspect)["verdict"].startswith("investigate")
         assert verdict.verdict(suspect, suspect, extra(0.0))["verdict"] == "keep"
-        for mean in (0.01, -0.01):
-            assert verdict.verdict(suspect, suspect, extra(mean))["verdict"].startswith("investigate")
+        for edge, released in ((0.999, True), (-0.999, True), (1.001, False), (-1.001, False)):
+            got = verdict.verdict(suspect, suspect, extra(edge))
+            assert (got["verdict"] == "keep") == released and got["verdict"].startswith(("keep", "investigate"))
+            assert got["extra_weeks_ci95"][0] > 0
         for match, change in (("seeds", dict(seeds=[3])), ("different code", dict(code_sha256="other"))):
             with pytest.raises(ValueError, match=match):
                 verdict.verdict(suspect, suspect, extra(0.0, **change))
