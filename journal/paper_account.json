@@ -1,64 +1,70 @@
 {
-  "cash_usd": 4170.051866473362,
-  "date": "2026-12-21",
-  "last_event_id": "d4bed7a4b2de4f89a05718d08804600a",
-  "positions": {
-    "CRM": {
-      "cost_basis_usd": 250.0,
-      "shares": 1.569957243004065
-    },
-    "GILD": {
-      "cost_basis_usd": 250.0,
-      "shares": 1.5968319104401854
-    },
-    "HD": {
-      "cost_basis_usd": 250.0,
-      "shares": 0.7632189579415299
-    },
-    "JNJ": {
-      "cost_basis_usd": 250.0,
-      "shares": 0.9825885595122177
-    }
-  },
-  "realized_pnl_today_usd": 0.0,
+  "cash_usd": 5174.798283852348,
+  "date": "2026-12-23",
+  "last_event_id": "beb2e514724e40f6a3ac95c3410a0daa",
+  "positions": {},
+  "realized_pnl_today_usd": 4.746417378985683,
   "session_fills": [
     {
-      "broker_order_id": "mock-cf56041570aa40bd9a1eb7fc482064c5",
-      "cash_after_usd": 4420.051866473362,
+      "broker_order_id": "mock-edf90e38573b40919f370bc53ef39203",
+      "cash_after_usd": 4411.511295238516,
       "event": "order_placed",
-      "event_id": "15b43073e1284667a6a80304f49c144b",
-      "notional_usd": 250,
-      "previous_event_id": "fed1a59bba5845ceb16ebfe42092360e",
-      "price": 327.55999755859375,
-      "realized_after_usd": 0.0,
-      "session": "2026-12-21",
-      "side": "buy",
+      "event_id": "5798427d0fc04d1c93fa74dbc0c89a6e",
+      "notional_usd": 241.45942876515446,
+      "previous_event_id": "d4bed7a4b2de4f89a05718d08804600a",
+      "price": 153.8000030517578,
+      "realized_after_usd": -8.540571234845544,
+      "session": "2026-12-23",
+      "side": "sell",
       "status": "filled",
-      "symbol": "HD",
-      "ts": "2026-12-22T18:06:44.312744+00:00"
+      "symbol": "CRM",
+      "ts": "2026-12-24T18:00:10.391773+00:00"
     },
     {
-      "broker_order_id": "mock-7566fc1ae96342209b76e60aaa90530e",
-      "cash_after_usd": 4170.051866473362,
+      "broker_order_id": "mock-e3e6f7cb9cc44d329a84abfd4bc56a08",
+      "cash_after_usd": 4670.150161721771,
       "event": "order_placed",
-      "event_id": "d4bed7a4b2de4f89a05718d08804600a",
-      "notional_usd": 250,
-      "previous_event_id": "15b43073e1284667a6a80304f49c144b",
-      "price": 254.42999267578125,
-      "realized_after_usd": 0.0,
-      "session": "2026-12-21",
-      "side": "buy",
+      "event_id": "edd094a70d2949c6bf47664c9350b367",
+      "notional_usd": 258.6388664832545,
+      "previous_event_id": "5798427d0fc04d1c93fa74dbc0c89a6e",
+      "price": 161.97000122070312,
+      "realized_after_usd": 0.09829524840895942,
+      "session": "2026-12-23",
+      "side": "sell",
+      "status": "filled",
+      "symbol": "GILD",
+      "ts": "2026-12-24T18:00:10.410672+00:00"
+    },
+    {
+      "broker_order_id": "mock-3185b871ee8747069b3afeaf7b94b1b3",
+      "cash_after_usd": 4923.088559368165,
+      "event": "order_placed",
+      "event_id": "602f8f90a93544cfb82eb3d80638db5e",
+      "notional_usd": 252.93839764639375,
+      "previous_event_id": "edd094a70d2949c6bf47664c9350b367",
+      "price": 331.4100036621094,
+      "realized_after_usd": 3.0366928948027123,
+      "session": "2026-12-23",
+      "side": "sell",
+      "status": "filled",
+      "symbol": "HD",
+      "ts": "2026-12-24T18:00:10.418966+00:00"
+    },
+    {
+      "broker_order_id": "mock-34deab35c92c4a6ab1827a78febd12c3",
+      "cash_after_usd": 5174.798283852348,
+      "event": "order_placed",
+      "event_id": "beb2e514724e40f6a3ac95c3410a0daa",
+      "notional_usd": 251.70972448418297,
+      "previous_event_id": "602f8f90a93544cfb82eb3d80638db5e",
+      "price": 256.1700134277344,
+      "realized_after_usd": 4.746417378985683,
+      "session": "2026-12-23",
+      "side": "sell",
       "status": "filled",
       "symbol": "JNJ",
-      "ts": "2026-12-22T18:06:44.321722+00:00"
+      "ts": "2026-12-24T18:00:10.427125+00:00"
     }
   ],
-  "session_rejections": [
-    "KO",
-    "LLY",
-    "LOW",
-    "MRK",
-    "NKE",
-    "PFE"
-  ]
+  "session_rejections": []
 }
