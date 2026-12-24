@@ -64,6 +64,15 @@ def _recent_resolved(panel: data.Panel, now: int, back: int = 8, stride: int = 1
     return days[np.isin(q, np.unique(q)[-back:])][::stride]
 
 
+def _replay_counts(updates) -> dict:
+    """Sessions each update trained on, and how many before the last update none of them used."""
+    if not updates:
+        return {"sessions": [], "omitted": 0}
+    seen = np.unique(np.concatenate([days for _, days in updates]))
+    return {"sessions": [len(days) for _, days in updates],
+            "omitted": int(updates[-1][0] - seen[0] - len(seen))}
+
+
 def fit(model, panel: data.Panel, days, *, epochs: int, lr: float, seed: int,
         max_names: int | None = 768, shuffle: bool = False, verbose=False):
     import torch
@@ -142,7 +151,8 @@ def walk_forward(panel: data.Panel, *, mode: str, seeds, last_test, first_test="
                  epochs: int = 4, lr: float = 1e-3, fine_tune_lr: float = 1e-4,
                  max_names: int = 768, stride: int = 1, checkpoint_dir=None,
                  init_cache: dict | None = None, verbose: bool = False,
-                 fresh_seeds=False, all_names=False, replay_quarters=8) -> np.ndarray:
+                 fresh_seeds=False, all_names=False, replay_quarters=8,
+                 updates: list | None = None) -> np.ndarray:
     if mode not in {"learn", "frozen", "shuffled", "ridge"}:
         raise ValueError(f"unknown mode {mode!r}")
     first = np.datetime64(first_test)
@@ -203,6 +213,8 @@ def walk_forward(panel: data.Panel, *, mode: str, seeds, last_test, first_test="
                 update_seed = seed + 1000003 * qi if fresh_seeds else seed
                 if len(days):
                     fit(model, panel, days, epochs=1, lr=fine_tune_lr, seed=update_seed, **settings)
+                    if updates is not None:
+                        updates.append((q0, days))
             for t in idxs:
                 names = np.flatnonzero(panel.eligible[t])
                 if not len(names):
@@ -247,6 +259,7 @@ def main(argv=None) -> None:
     p.add_argument("--modes", nargs="+", default=["learn", "frozen", "shuffled", "ridge"],
                    choices=["learn", "frozen", "shuffled", "ridge"])
     p.add_argument("--seeds", type=int, default=3)
+    p.add_argument("--first-seed", type=int, default=0)
     p.add_argument("--epochs", type=int, default=4)
     p.add_argument("--stride", type=int, default=1)
     p.add_argument("--first-test", default="2016-01-01")
@@ -268,7 +281,8 @@ def main(argv=None) -> None:
     settings = vars(args).copy()
     modes = settings.pop("modes")
     note = settings.pop("note")
-    settings["seeds"] = list(range(args.seeds))
+    first_seed = settings.pop("first_seed")
+    settings["seeds"] = list(range(first_seed, first_seed + args.seeds))
     record = dict(run_id=run_id, git=_git_sha(), code_sha256=_code_hash(),
                   panel_sha256=data.file_sha256(data.PANEL_PATH), modes=modes, note=note,
                   lr=1e-3, fine_tune_lr=1e-4, **settings)
@@ -280,14 +294,22 @@ def main(argv=None) -> None:
         print(f"{run_id} {status} elapsed={time.monotonic()-start:.1f}s", flush=True)
 
     log("started")
-    reports, comparisons, cache = {}, {}, {}
+    reports, comparisons, replay, cache, scored = {}, {}, {}, {}, None
     try:
+        if record["panel_sha256"] != data.PANEL_SHA256:
+            raise ValueError("the panel is not the corrected one named in data.py")
         out.mkdir(parents=True)
         panel = data.load_panel()
         for mode in dict.fromkeys(modes):
+            updates = [[] for _ in settings["seeds"]]
             seeds = [walk_forward(panel, mode=mode, checkpoint_dir=out, init_cache=cache,
-                                  verbose=True, **dict(settings, seeds=[s])) for s in settings["seeds"]]
+                                  verbose=True, updates=u, **dict(settings, seeds=[s]))
+                     for s, u in zip(settings["seeds"], updates)]
+            replay[mode] = [_replay_counts(u) for u in updates]
             scores = np.mean(seeds, axis=0, dtype=np.float32)
+            if scored is not None and (np.isfinite(scores) != scored).any():
+                raise ValueError(f"{mode} scored different stocks from the modes before it")
+            scored = np.isfinite(scores)
             np.save(out / f"scores_{mode}.npy", scores.astype(np.float16))
             metrics = evaluate.report(scores, panel, first_test=first, last_test=last)
             metrics["ic_by_seed"] = [float(evaluate.weekly_ic(s, panel, first_test=first, last_test=last)[1].mean())
@@ -304,7 +326,7 @@ def main(argv=None) -> None:
     except BaseException as exc:
         log("failed", error=repr(exc), metrics=reports)
         raise
-    log("finished", metrics=reports, paired=comparisons)
+    log("finished", metrics=reports, paired=comparisons, replay=replay)
 
 
 if __name__ == "__main__":

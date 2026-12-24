@@ -90,7 +90,7 @@ whether learning helps. If it doesn't, we say so.
 Measure rank correlation every fifth session from the first test session. Missing
 scores never move the next date. The exit at t+6 must fall within the test window.
 Report a four-week block bootstrap and a Newey-West t-statistic with up to four
-weekly lags. Compare learn, frozen and ridge in pairs on common dates.
+weekly lags. Compare learn, frozen and ridge in pairs on identical ordered weeks.
 
 Each top-20 slot gets 5%. A missing entry open leaves that slot in cash for free.
 Charge 10 basis points on each buy and sale from the prior weights after price
@@ -138,3 +138,54 @@ stocks as total losses), the first positive figure, on turnover of 1.25 against 
 paired lower bounds against B8 and B9 were below zero, and the one-sided 0.0025 lower bound on
 net excess was -6.0%. An independent script reproduced every deterministic figure. This line
 stops here; 13 recipe slots remain.
+
+## B6-R: does learning help? (chosen by Codex and fixed 2026-12-24, before the run)
+
+B6 repeated on the corrected panel. After each quarter the network updates on the latest
+quarter of resolved outcomes instead of eight. Everything else matches `f7f0191e`. B6 already
+used its slot, so this uses none: 7 used, 13 left. The learning suspension is lifted for this
+one run.
+
+Why this one: B6 took away most of the harm from updating (learn minus frozen went from
+-0.0036 to -0.0003) but never showed a gain, and it was scored on the panel with repeat
+tickers. Codex preferred it to a 20-session horizon, which leaves only about 112 separate
+periods and cannot say whether learning helps this network, and to stopping now.
+
+The primary measure is the mean weekly difference in rank correlation, learn minus frozen, over
+452 weeks. **Keep only if all three one-sided 95% lower bounds are above zero** (four-week
+blocks, 5,000 resamples, seed 0): learn minus frozen, learn minus ridge, and learn itself.
+`verdict.py` applies the rule. It first refuses a run with other settings, another panel,
+missing, unequal or nonfinite weeks, a missing seed, summaries that don't match their weeks,
+anything but 35 updates per seed of learn and shuffled with 210 sessions omitted (none for the
+other two), a frozen network or ridge that differs from `f7f0191e` in any week, or a learning
+network that differs from its frozen twin before the first update, or never does. A broken run
+is neither a pass nor a rejection. If the run stops early or is refused, find and record the
+cause, fix only that, and repeat the same command. No setting or rule may change, whatever the
+unfinished run showed. The first run that `verdict.py` accepts is final. Eight and sixteen-week
+blocks, a 0.0025 lower bound from 50,000 resamples, results by year and seed, turnover and net
+excess are reported and can't change the verdict.
+
+What the test can see: about 0.0031 of extra correlation at 80% power, 11% more than the frozen
+network's 0.0283. Codex calls that possible but unlikely. Each update skips the last six
+sessions of its quarter, whose outcomes are not known yet and which the next update no longer
+covers. That is part of the B6 recipe, and the finished record counts them.
+
+If the shuffled control has a lower bound above zero, or all three of its seeds fall on the
+same side of zero (about one time in four by chance), there is no verdict until this is done:
+
+1. Recompute the shuffled weekly values, their lower bound and the three seed means
+   independently, from full-precision scores or by repeating the training.
+2. Check the within-day shuffle, the unchanged sampled names, the separate first fit, the
+   resolved-label cutoffs and the scoring against genuine returns.
+3. Run 12 more shuffled seeds, 3 to 14, with the same recipe and code, and nothing else:
+   `python train.py --modes shuffled --first-seed 3 --seeds 12 --replay-quarters 1`.
+4. Take the two-sided 95% interval of their averaged scores (four-week blocks, 5,000 resamples,
+   seed 0). `python verdict.py <run> <extra run>` releases the original verdict only if
+   it contains zero. Otherwise learning stays suspended until the cause is found.
+
+No further seeds, other thresholds or repeat of an accepted run. This uses no slot and can't
+improve the main result.
+
+A pass would be exploratory, since B6 was picked after seeing these same years. It would not
+show a profit or open the exam. If it fails, B6 is retired and learning stays suspended with
+all 13 slots kept. Either way the next priority is a history that includes delisted companies.

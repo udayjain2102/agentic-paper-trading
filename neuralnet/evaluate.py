@@ -161,17 +161,26 @@ def _weekly(dates: np.ndarray, values: np.ndarray) -> dict:
     }
 
 
+def series(report: dict):
+    """A report's weeks and values, or an error unless each week has one finite value, in order."""
+    dates = report["ic_weekly"]["dates"]
+    values = np.array(report["ic_weekly"]["values"], dtype=np.float64)
+    if dates != sorted(set(dates)) or values.shape != (len(dates),) or not np.isfinite(values).all():
+        raise ValueError("every week needs one finite value, in order")
+    return dates, values
+
+
 def paired(a: dict, b: dict) -> dict:
-    da = dict(zip(a["ic_weekly"]["dates"], a["ic_weekly"]["values"]))
-    db = dict(zip(b["ic_weekly"]["dates"], b["ic_weekly"]["values"]))
-    common = sorted(set(da) & set(db))
-    diff = np.array([da[d] - db[d] for d in common], dtype=np.float64)
+    (dates, x), (other, y) = series(a), series(b)
+    if dates != other:
+        raise ValueError("paired models must score the same weeks")
+    diff = x - y
     mean, lower, (lo, hi) = block_ci(diff)
     return {
         "mean": _num(mean),
         "lower95": _num(lower),
         "ci95": [_num(lo), _num(hi)],
-        "n": int(len(common)),
+        "n": len(dates),
     }
 
 

@@ -16,6 +16,7 @@ SHA256 = "1987b6ff8b6ce8d6d2047ee5fcd68b89ccc2be2a6ddb552fc6f7608b078d7cbd"
 ROOT = Path(__file__).resolve().parent
 BARS_PATH = ROOT / "data" / "stock_prices.parquet"
 PANEL_PATH = ROOT / "data" / "panel.npz"
+PANEL_SHA256 = "1fe9350524bfa2d5226accbe2e15cf0f0f8d7466d35c16dd6a1389e7b136a5df"
 
 LOOKBACK = 60
 HORIZON = 5

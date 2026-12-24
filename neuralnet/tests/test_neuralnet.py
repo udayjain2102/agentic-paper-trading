@@ -12,6 +12,7 @@ import data
 import evaluate
 import portfolios
 import train
+import verdict
 
 
 @pytest.fixture
@@ -467,6 +468,7 @@ def test_run_records_and_failure(modes, panel, tmp_path, monkeypatch, request):
     monkeypatch.setattr(train, "_git_sha", lambda: "synthetic")
     hashes = []
     sha = data.file_sha256
+    monkeypatch.setattr(data, "PANEL_SHA256", sha(path))
     monkeypatch.setattr(data, "file_sha256", lambda p: hashes.append(p) or sha(p))
     args = ["--first-test", "2020-09-20", "--last-test", "2020-10-09",
             "--epochs", "1", "--seeds", "1", "--note", "test", "--modes", *modes]
@@ -477,7 +479,7 @@ def test_run_records_and_failure(modes, panel, tmp_path, monkeypatch, request):
 
     monkeypatch.setattr(train, "walk_forward", fail)
     with pytest.raises(RuntimeError, match="training failed"):
-        train.main(args + ["--fresh-seeds", "--all-names", "--replay-quarters", "1"])
+        train.main(args + ["--fresh-seeds", "--all-names", "--replay-quarters", "1", "--first-seed", "3"])
     rows = [json.loads(line) for line in (tmp_path / "runs.jsonl").read_text().splitlines()]
     assert [r["status"] for r in rows] == ["started", "finished", "started", "failed"]
     assert hashes == [path, path]
@@ -488,7 +490,29 @@ def test_run_records_and_failure(modes, panel, tmp_path, monkeypatch, request):
     assert a["note"] == "test" and a["panel_sha256"] == sha(path)
     assert not a["fresh_seeds"] and not a["all_names"] and a["replay_quarters"] == 8
     assert d["fresh_seeds"] and d["all_names"] and d["replay_quarters"] == 1
+    assert a["seeds"] == [0] and d["seeds"] == [3]
     assert np.load(tmp_path / "runs" / a["run_id"] / "scores_ridge.npy").dtype == np.float16
+    none = {"sessions": [], "omitted": 0}
+    assert b["replay"] == {m: [{"sessions": [209], "omitted": 6} if m == "learn" else none] for m in modes}
+
+    def last_log():
+        return json.loads((tmp_path / "runs.jsonl").read_text().splitlines()[-1])
+
+    def uneven(panel, *, mode, **kw):
+        scores = np.where(panel.eligible, np.random.default_rng(0).normal(size=panel.eligible.shape), np.nan)
+        scores[270, 0] = np.nan if mode == modes[-1] else 0
+        return scores
+
+    monkeypatch.setattr(train, "walk_forward", uneven)
+    if len(modes) > 1:
+        with pytest.raises(ValueError, match="scored different stocks"):
+            train.main(args)
+        assert last_log()["status"] == "failed"
+    monkeypatch.setattr(data, "PANEL_SHA256", "another panel")
+    monkeypatch.setattr(data, "load_panel", lambda: pytest.fail("loaded the wrong panel"))
+    with pytest.raises(ValueError, match="not the corrected one"):
+        train.main(args)
+    assert last_log()["status"] == "failed"
 
 
 @pytest.mark.parametrize("fault", [None, "net", "mean", "bound", "turnover"])
@@ -507,3 +531,251 @@ def test_b10_must_beat_both_of_its_parents(fault):
     elif fault == "bound":
         paired["B9"]["last_price"]["lower95"] = -.0001
     assert all(portfolios.conditions("B10", arms, paired).values()) == (fault is None)
+
+
+# B6-R: one-quarter replay on the corrected panel.
+
+QUARTERS = dict(first_test="2020-10-01", last_test="2021-09-30")
+
+
+@pytest.fixture(scope="module")
+def year():
+    return data.build(make_bars(days=640))  # scored from 2020-10-01 to 2021-09-30
+
+
+def _weights(model):
+    return {k: v.detach().cpu().numpy().copy() for k, v in model.state_dict().items()}
+
+
+def _same(a, b):
+    return all(np.array_equal(a[k], b[k]) for k in a)
+
+
+@pytest.mark.parametrize("back,omitted", [(1, 18), (8, 6)])
+def test_updates_use_only_resolved_days_of_the_latest_quarters(cpu, year, monkeypatch, back, omitted):
+    monkeypatch.setattr(train, "_score_day", lambda model, panel, t, names, device: np.zeros(len(names)))
+    calls, made = {}, []
+    for mode in ("learn", "shuffled"):
+        seen = calls[mode] = []
+        monkeypatch.setattr(train, "fit", lambda model, panel, days, **kw: seen.append((days, kw)))
+        for seed in (0, 1):
+            updates = []
+            train.walk_forward(year, mode=mode, seeds=[seed], replay_quarters=back, updates=updates, **QUARTERS)
+            assert [q0 for q0, _ in updates] == [366, 456, 547]
+            made.append(train._replay_counts(updates))
+    dates = year.dates.astype(object)
+    quarter = [(d.year, (d.month - 1) // 3) for d in dates]
+    starts = [t for t in range(1, len(dates)) if quarter[t] != quarter[t - 1]][-4:-1]
+    assert [str(year.dates[t]) for t in starts] == ["2021-01-01", "2021-04-01", "2021-07-01"]
+    learn, shuffled = calls["learn"], calls["shuffled"]
+    assert len(learn) == len(shuffled) == 8  # two seeds, each one first fit and three updates
+    counts = []
+    for i, q0 in enumerate(starts):
+        # Bought at t+1 and sold at t+6, which must have opened before the quarter starts.
+        usable = [t for t in range(data.LOOKBACK - 1, q0) if t + 6 <= q0 - 1]
+        recent = sorted({quarter[t] for t in usable})[-back:]
+        want = [t for t in usable if quarter[t] in recent]
+        counts.append(len(want))
+        for call in (learn[1 + i], learn[5 + i], shuffled[1 + i], shuffled[5 + i]):
+            np.testing.assert_array_equal(call[0], want)
+    for a, b in zip(learn, shuffled):
+        assert not a[1].pop("shuffle") and b[1].pop("shuffle") and a[1] == b[1]
+    assert [c[1]["seed"] for c in learn] == [0] * 4 + [1] * 4
+    assert [(c[1]["epochs"], c[1]["lr"]) for c in learn[:4]] == [(4, 1e-3)] + [(1, 1e-4)] * 3
+    assert made == [{"sessions": counts, "omitted": omitted}] * 4
+
+
+def test_prices_after_an_update_change_nothing_before_it(cpu, year, monkeypatch):
+    q0 = int(year.dates.searchsorted(np.datetime64("2021-04-01")))
+    bars = make_bars(days=640)
+    shock = np.exp(np.random.default_rng(3).normal(0, 0.05, bars["open"][q0:].shape))
+    for key in ("open", "high", "low", "close"):
+        bars[key][q0:] *= shock.astype(np.float32)
+    changed = data.build(bars)
+    np.testing.assert_array_equal(year.target[:q0 - 6], changed.target[:q0 - 6])
+    assert not np.array_equal(year.target[q0 - 6], changed.target[q0 - 6], equal_nan=True)
+    fit, runs = train.fit, []
+    for panel in (year, changed):
+        after = []
+        monkeypatch.setattr(train, "fit", lambda model, *a, **kw: (
+            fit(model, *a, **kw), after.append(_weights(model))))
+        scores = train.walk_forward(panel, mode="learn", seeds=[0], epochs=1, max_names=16, stride=4,
+                                    replay_quarters=1, **QUARTERS)
+        runs.append((scores, after))
+    (s1, w1), (s2, w2) = runs
+    np.testing.assert_array_equal(s1[:q0], s2[:q0])
+    # First fit, the January update and the update at q0 itself; then the July one sees new prices.
+    assert len(w1) == 4 and [_same(a, b) for a, b in zip(w1, w2)] == [True, True, True, False]
+
+
+def test_frozen_twin_shares_the_start_and_never_moves(cpu, year, monkeypatch):
+    seen = {}
+    score_day = train._score_day
+
+    def watch(model, panel, t, names, device):
+        z = score_day(model, panel, t, names, device)
+        seen.setdefault(mode, []).append((t, _weights(model), z))
+        return z
+
+    monkeypatch.setattr(train, "_score_day", watch)
+    cache = {}
+    kw = dict(epochs=1, max_names=16, stride=8, replay_quarters=1, init_cache=cache, **QUARTERS)
+    for mode in ("learn", "frozen"):
+        train.walk_forward(year, mode=mode, seeds=[0, 1], **kw)
+    starts = [q0 for q0, _ in train._test_groups(year, **QUARTERS)]
+    n = len(seen["learn"]) // 2
+    assert len(cache) == 2 and [t for t, *_ in seen["learn"]] == [t for t, *_ in seen["frozen"]]
+    for seed in (0, 1):
+        learn, frozen = (seen[m][seed * n:(seed + 1) * n] for m in ("learn", "frozen"))
+        for (t, w, z), (_, w0, z0) in zip(learn, frozen):
+            assert _same(w0, frozen[0][1]) and _same(w, w0) == (t < starts[1])
+            if t < starts[1]:
+                np.testing.assert_array_equal(z, z0)
+    assert not _same(seen["frozen"][0][1], seen["frozen"][n][1])
+
+
+def test_shuffled_control_changes_only_the_order_of_the_targets(cpu, year, monkeypatch):
+    from net import Ranker
+    import torch
+
+    batch, seen, targets = train.batch, [], []
+    target = year.target.copy()
+    monkeypatch.setattr(train, "batch", lambda p, t, names: (seen.append((t, names.tolist())), batch(p, t, names))[1])
+    import net
+    loss = net.ic_loss
+    monkeypatch.setattr(net, "ic_loss", lambda s, y: (targets.append(y.tolist()), loss(s, y))[1])
+    for shuffle in (False, True):
+        torch.manual_seed(0)
+        train.fit(Ranker(), year, range(300, 310), epochs=1, lr=1e-4, seed=0, max_names=64, shuffle=shuffle)
+    assert seen[:10] == seen[10:] and len(seen) == 20
+    for a, b in zip(targets[:10], targets[10:]):
+        assert a != b and sorted(a) == sorted(b)
+    np.testing.assert_array_equal(year.target, target)  # scoring still uses the genuine returns
+
+
+def _arm(values, start="2016-01-04"):
+    dates = np.arange(np.datetime64(start), np.datetime64(start) + np.timedelta64(7 * len(values), "D"),
+                      np.timedelta64(7, "D"))
+    mean, lower, _ = evaluate.block_ci(values)
+    return {"ic_weekly": evaluate._weekly(dates, np.asarray(values)), "ic_mean": mean, "ic_lower95": lower}
+
+
+def test_paired_needs_the_same_weeks_and_matches_plain_resampling():
+    rng = np.random.default_rng(5)
+    b = rng.normal(0.02, 0.1, 60)
+    diff = np.r_[np.zeros(13), rng.normal(0.01, 0.02, 47)]  # equal until the first update
+    a = _arm(b + diff)
+    got = evaluate.paired(a, _arm(b))
+    starts = np.random.default_rng(0).integers(0, 60, size=(5000, 15))
+    means = [np.mean([diff[(s + k) % 60] for s in row for k in range(4)]) for row in starts]
+    assert got["n"] == 60 and got["mean"] == pytest.approx(diff.mean())
+    np.testing.assert_allclose([got["lower95"], *got["ci95"]], np.percentile(means, [5, 2.5, 97.5]))
+    dates = a["ic_weekly"]["dates"]
+    for bad in (dates[:-1], dates[::-1], dates[:-1] + dates[-2:-1]):
+        other = {"ic_weekly": {"dates": bad, "values": a["ic_weekly"]["values"][:len(bad)]}}
+        with pytest.raises(ValueError, match="week"):
+            evaluate.paired(a, other)
+        if len(bad) == len(dates):
+            with pytest.raises(ValueError, match="in order"):
+                evaluate.paired(other, other)
+
+
+def _b6r(gain=0.01, level=0.02, seeds=(-1, 1, 1)):
+    rng = np.random.default_rng(1)
+    noise = rng.normal(0, 0.02, 452)
+    wobble = rng.normal(0, 0.005, 439)
+    update = np.r_[np.zeros(13), gain + wobble - wobble.mean()]
+    ridge = noise + rng.normal(0, 0.02, 452) + (0.012 if level >= 0 else -0.09)
+    values = dict(learn=noise + level + update, frozen=noise + level, ridge=ridge,
+                  shuffled=rng.normal(0, 0.02, 452) - 0.001)
+    return _finished(verdict.LOCKED, {m: values[m] for m in verdict.MODES}, seeds)
+
+
+def _finished(locked, values, seeds):
+    counts = {"sessions": [57] * 35, "omitted": 210}
+    none = {"sessions": [], "omitted": 0}
+    run = dict(locked, code_sha256="code", metrics={
+        m: dict(_arm(v), ic_by_seed=[0.01 * s for s in seeds]) for m, v in values.items()}, replay={
+        m: [counts if m in ("learn", "shuffled") else none] * len(seeds) for m in values})
+    return json.loads(json.dumps(run))
+
+
+@pytest.mark.parametrize("gain,level,seeds,want", [
+    (0.01, 0.02, [-1, 1, 1], "keep"),
+    (0.0, 0.02, [-1, 1, 1], "drop"),        # no better than frozen
+    (0.0002, 0.02, [-1, 1, 1], "drop"),     # better, but within the noise
+    (0.01, 0.0, [-1, 1, 1], "drop"),        # no better than ridge
+    (0.01, -0.06, [-1, 1, 1], "drop"),      # beats both, but has no skill
+    (0.01, 0.02, [1, 1, 1], "investigate"),
+    (0.01, 0.02, [-1, -1, -1], "investigate"),
+])
+def test_b6r_verdict(gain, level, seeds, want):
+    run = _b6r(gain, level, seeds)
+    got = verdict.verdict(run, run)
+    assert got["verdict"].startswith(want), got
+    assert got["tests"]["learn_minus_frozen"]["mean"] == pytest.approx(gain * 439 / 452)
+    learn = np.array(run["metrics"]["learn"]["ic_weekly"]["values"])
+    assert got["tests"]["learn"]["lower_0025"] == np.quantile(evaluate.boot_means(learn, 4, 50_000), 0.0025)
+
+
+def _shift(run, mode, by):
+    values = np.array(run["metrics"][mode]["ic_weekly"]["values"]) + by
+    run["metrics"][mode].update(_arm(values))
+
+
+@pytest.mark.parametrize("match,damage", [
+    ("replay_quarters", lambda r: r.update(replay_quarters=8)),
+    ("seeds", lambda r: r.update(seeds=[0])),
+    ("panel_sha256", lambda r: r.update(panel_sha256="x")),
+    ("status", lambda r: r.update(status="failed")),
+    ("reproduce", lambda r: _shift(r, "frozen", 1e-6)),
+    ("reproduce", lambda r: _shift(r, "ridge", 1e-6)),
+    # 2016-03-28 is the last week before the first update.
+    ("before the first update", lambda r: _shift(r, "learn", np.eye(452)[12] * 1e-6)),
+    ("no update", lambda r: r["metrics"]["learn"].update(r["metrics"]["frozen"])),
+    # Codex's two examples: values that no longer match their summary, and one value for all weeks.
+    ("does not match", lambda r: r["metrics"]["shuffled"]["ic_weekly"].update(values=[0.01] * 452)),
+    ("one finite value", lambda r: r["metrics"]["shuffled"]["ic_weekly"].update(values=[0.01])),
+    ("one finite value", lambda r: r["metrics"]["learn"]["ic_weekly"]["values"].__setitem__(9, float("nan"))),
+    ("one finite value", lambda r: r["metrics"]["learn"]["ic_weekly"]["values"].__setitem__(9, float("inf"))),
+    ("does not match", lambda r: r["metrics"]["learn"].update(ic_mean=0.5)),
+    ("missing weeks", lambda r: r["metrics"]["learn"].update(_arm(r["metrics"]["learn"]["ic_weekly"]["values"][:-1]))),
+    ("same weeks", lambda r: r["metrics"]["shuffled"].update(_arm(
+        r["metrics"]["shuffled"]["ic_weekly"]["values"], "2016-01-05"))),
+    ("every seed", lambda r: r["metrics"]["shuffled"].update(ic_by_seed=[-0.01, 0.01])),
+    ("every seed", lambda r: r["metrics"]["shuffled"].update(ic_by_seed=[-0.01, 0.01, float("nan")])),
+    ("scheduled updates", lambda r: r["replay"]["learn"][2]["sessions"].pop()),
+    ("scheduled updates", lambda r: r["replay"]["shuffled"][0].update(omitted=0)),
+    ("scheduled updates", lambda r: r["replay"].update(frozen=r["replay"]["learn"])),
+])
+def test_a_broken_run_gets_no_verdict(match, damage):
+    run, baseline = _b6r(), _b6r()
+    run = json.loads(json.dumps(run))
+    assert verdict.verdict(run, baseline)["verdict"] == "keep"
+    damage(run)
+    with pytest.raises(ValueError, match=match):
+        verdict.verdict(run, baseline)
+
+
+def test_a_suspicious_control_needs_twelve_more_seeds():
+    rng = np.random.default_rng(4)
+    noise = rng.normal(0, 0.02, 452)
+    noise -= noise.mean()
+
+    def extra(mean, **change):
+        return dict(_finished(verdict.EXTRA, {"shuffled": noise + mean}, [1] * 12), **change)
+
+    run = _b6r()
+    _shift(run, "shuffled", 0.01)  # skill in the average, although the seeds disagree
+    for suspect in (run, _b6r(seeds=(1, 1, 1))):
+        assert verdict.verdict(suspect, suspect)["verdict"].startswith("investigate")
+        assert verdict.verdict(suspect, suspect, extra(0.0))["verdict"] == "keep"
+        for mean in (0.01, -0.01):
+            assert verdict.verdict(suspect, suspect, extra(mean))["verdict"].startswith("investigate")
+        for match, change in (("seeds", dict(seeds=[3])), ("different code", dict(code_sha256="other"))):
+            with pytest.raises(ValueError, match=match):
+                verdict.verdict(suspect, suspect, extra(0.0, **change))
+        other = extra(0.0)
+        other["metrics"]["shuffled"].update(_arm(noise, "2016-01-05"))
+        with pytest.raises(ValueError, match="same weeks"):
+            verdict.verdict(suspect, suspect, other)
