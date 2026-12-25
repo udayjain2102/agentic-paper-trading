@@ -1,6 +1,6 @@
 
-## 2026-12-24
-- Long up-momentum names: n=199 avg +0.52% win_rate 63%.
+## 2026-12-25
+- Long up-momentum names: n=248 avg +0.60% win_rate 71%.
 - Avoid longs on down momentum: n=1 avg -1.88% win_rate 0%.
-- Short down-momentum names: n=332 avg -0.30% win_rate 44%.
-- Prefer longs over shorts: longs avg +0.52% vs shorts avg -0.30% by setup.
+- Short down-momentum names: n=292 avg -0.34% win_rate 43%.
+- Prefer longs over shorts: longs avg +0.60% vs shorts avg -0.34% by setup.
