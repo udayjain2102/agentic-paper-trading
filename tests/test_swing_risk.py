@@ -4,13 +4,14 @@ from datetime import date, datetime, timedelta
 from fractions import Fraction
 import itertools
 import json
+import os
 from pathlib import Path
 import sqlite3
 
 import pytest
 
 from rhagent import swing_risk, swing_trade
-from rhagent.broker import Execution, MockBroker
+from rhagent.broker import BrokerIdentity, Execution, MockBroker
 from rhagent.guardrails import Limits
 
 
@@ -69,15 +70,17 @@ def run(tmp_path, monkeypatch):
             candidate += timedelta(days=1)
         return datetime.fromisoformat(f"{candidate.isoformat()}T10:00:00-05:00")
 
-    def attempt(broker, day=9, targets=None, log="orders.jsonl", order_limit=2, size=50, minimum=5.0):
-        broker.fill_session = session_after(day).date().isoformat()
+    def attempt(broker, day=9, targets=None, log="orders.jsonl", order_limit=2, size=50, minimum=5.0, today=None,
+                loss=200, check=lambda: None):
+        """`today` is the day whose next session is open now, if a delayed run is for an earlier `day`."""
+        broker.fill_session = session_after(today or day).date().isoformat()
         monkeypatch.setattr(swing_trade, "_build_broker", lambda _: broker)
-        monkeypatch.setattr(swing_trade, "_now", lambda: session_after(day))
+        monkeypatch.setattr(swing_trade, "_now", lambda: session_after(today or day))
         return swing_trade._run_swing(
-            Path(log), limits=Limits(size, 2 * size, 2, order_limit, 200),
+            Path(log), limits=Limits(size, 2 * size, 2, order_limit, loss),
             targets=targets if targets is not None else {"AAA": 1}, eval_dir=record,
             managed={"AAA", "BBB", "CCC"}, decision_date=f"2026-12-{day:02d}",
-            min_trade_usd=minimum, revalidate=lambda: None)
+            min_trade_usd=minimum, revalidate=check)
     return attempt
 
 
@@ -303,6 +306,7 @@ def test_the_highest_allowed_cost_includes_fees(run, fee, halt):
 
 def test_executions_beyond_the_holding_halt(run):
     db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE swing_days (day, deployed, pnl, net)")
     with pytest.raises(swing_risk.Breach, match="exceed the holding"):
         swing_risk._performance(db, "2026-12-09", "2026-12-10", Path("journal/forward/mean_reversion_real"), Path("data"),
                                 {"AAA": 1}, {"2026-12-10": [("AAA", -2, 100, 0)]})
@@ -438,7 +442,7 @@ def test_legacy_ledger_is_preserved_and_cannot_be_reinitialized(run):
         assert db.execute("SELECT count(*) FROM swing_orders").fetchone()[0] == 1
 
 
-@pytest.mark.parametrize("version", [3, 4])
+@pytest.mark.parametrize("version", [3, 4, 5])
 def test_older_schema_versions_are_refused_without_rewrite(run, version):
     broker = Statement()
     assert run(broker) == 0
@@ -619,6 +623,347 @@ def test_an_old_statement_cannot_hide_a_loss_realized_today(run, stale):
     assert [o.symbol for o in broker.placed] == ["AAA", "BBB", "BBB", "AAA"] + ["CCC"] * (not stale)
 
 
+@pytest.mark.parametrize("seen,stops", [
+    ("plain", True), ("halted", True), ("unsettled", True), ("yesterday", False), ("other account", False),
+    ("no number", False)])
+def test_a_daily_loss_ends_the_session_even_if_it_is_won_back(run, seen, stops):
+    """Codex's sequence: one statement shows the first sale's loss, the next also the second sale's gain."""
+    class Reported(Statement):
+        change = {}
+
+        def get_swing_account(self):
+            return replace(super().get_swing_account(), **self.change)
+
+    prices("CCC")
+    broker = Reported(positions={"AAA": 400, "BBB": 400}, total_position_value_usd=800)
+    broker._quotes["CCC"] = 100
+    assert run(broker, targets={"AAA": 0, "BBB": 0}) == 0 and len(broker.placed) == 2
+
+    def post(positions, cash, pnl):
+        broker._positions, broker._buying_power, broker._realized_pnl = positions, cash, pnl
+        broker._deployed = sum(positions.values())
+
+    post({"BBB": 400}, 2900 if seen != "unsettled" else 2000, float("nan") if seen == "no number" else -200)
+    broker.change = {"yesterday": {"as_of": datetime.fromisoformat("2026-12-09T15:00+00:00")},
+                     "other account": {"identity": BrokerIdentity("mock", "other")}}.get(seen, {})
+    if seen == "halted":
+        Path("HALT").touch()
+    assert run(broker, targets={"CCC": 1}, order_limit=3) != 0
+    Path("HALT").unlink(missing_ok=True)
+    broker.change = {}
+    post({}, 3300, 0)
+    for _ in range(2):
+        assert (run(broker, targets={"CCC": 1}, order_limit=3) != 0) == stops
+    assert len(broker.placed) == 3 - stops
+    assert [e["decision_date"] for e in events() if e["event"] == "swing_session_stopped"] == ["2026-12-09"] * stops
+    if stops:  # the next session starts afresh
+        assert run(broker, 10, {"CCC": 1}) == 0 and len(broker.placed) == 3
+
+
+def test_a_delayed_run_for_an_earlier_day_cannot_replace_a_newer_loss_stop(run):
+    """Codex's sequence: Monday's run wakes up with Monday's loss after Tuesday's loss was stored."""
+    broker = Statement()
+    assert run(broker, 9, {}) == 0
+    broker._realized_pnl = -200
+    assert run(broker, 10, {"AAA": 1}) != 0
+    assert run(broker, 9, {"AAA": 1}) != 0
+    broker._realized_pnl = 0
+    for day in (9, 10):
+        assert run(broker, day, {"AAA": 1}) != 0 and not broker.placed
+    assert [e["decision_date"] for e in events() if e["event"] == "swing_session_stopped"] == ["2026-12-10"]
+    assert run(broker, 11, {"AAA": 1}) == 0 and broker.placed
+
+
+@pytest.mark.parametrize("old_limit,lost,stops", [(200, 200, True), (300, 200, True), (100, 150, False)])
+def test_a_delayed_run_for_an_earlier_day_still_saves_todays_loss(run, old_limit, lost, stops):
+    """Codex's sequences: Monday's run wakes up on Tuesday and is the only one to see Tuesday's loss.
+
+    Only Tuesday's limit of $200 may judge it, not the one Monday's run started with.
+    """
+    prices("CCC")
+    broker = Statement(positions={"AAA": 400, "BBB": 400}, total_position_value_usd=800)
+    broker._quotes["CCC"] = 100
+    assert run(broker, 10, {"AAA": 0, "BBB": 0}) == 0 and len(broker.placed) == 2
+    broker._positions, broker._deployed, broker._buying_power, broker._realized_pnl = {"BBB": 400}, 400, 2900, -lost
+    assert run(broker, 9, {"CCC": 1}, today=10, loss=old_limit) != 0
+    broker._positions, broker._deployed, broker._buying_power, broker._realized_pnl = {}, 0, 3300, 0
+    assert (run(broker, 10, {"CCC": 1}, order_limit=3) != 0) == stops and len(broker.placed) == 3 - stops
+    assert [e["decision_date"] for e in events() if e["event"] == "swing_session_stopped"] == ["2026-12-10"] * stops
+
+
+def _outdated():
+    raise ValueError("swing decision inputs changed since selection")
+
+
+@pytest.mark.parametrize("lost,stops", [(150, False), (200, True)])
+def test_an_outdated_loss_limit_cannot_end_the_session(run, lost, stops):
+    """Codex's sequence: a run starts with a limit of $100 and waits while it is raised to $200."""
+    broker = Statement()
+    broker._realized_pnl = -lost
+    assert run(broker, targets={"AAA": 1}, loss=100, check=_outdated) != 0
+    broker._realized_pnl = 0
+    assert (run(broker, targets={"AAA": 1}, loss=200) != 0) == stops and bool(broker.placed) != stops
+
+
+def test_an_outdated_paper_return_cannot_halt_the_ledger(run):
+    """Codex's sequence: a run copies a return and waits while another one measures the corrected return."""
+    broker = Statement()
+    assert run(broker) == 0
+    broker.post()
+    returns = Path("journal/forward/mean_reversion_real/returns.csv")
+    old = returns.read_text()
+    returns.write_text(old.replace("2026-12-09,0", "2026-12-09,0.001"))
+    assert run(broker, 10, {}) == 0
+    current = returns.read_text()
+    returns.write_text(old)
+    assert run(broker, 10, {}, check=_outdated) != 0
+    returns.write_text(current)
+    assert run(broker, 10, {}) == 0
+
+
+@pytest.mark.parametrize("first,second", [(300, 200), (200, 300)])
+def test_changing_the_loss_limit_cannot_undo_a_loss(run, first, second):
+    """The loss was won back before the limit was lowered, or the limit was raised after the stop."""
+    broker = Statement()
+    broker._realized_pnl = -200
+    assert (run(broker, 9, {}, loss=first) == 0) == (first > 200)
+    broker._realized_pnl = 0
+    assert run(broker, 9, {"AAA": 1}, loss=second) != 0 and not broker.placed
+    assert run(broker, 10, {"AAA": 1}, loss=200) == 0 and broker.placed  # the next session starts afresh
+
+
+@pytest.mark.parametrize("price,sent", [(1e308, False), (5e14, True), (5.1e14, False)])
+def test_a_sale_whose_proceeds_no_statement_could_write_is_refused(run, price, sent):
+    broker = Statement(positions={"AAA": 200}, total_position_value_usd=200)
+    original = broker.price
+
+    def quoted(order):
+        broker._quotes["AAA"] = price
+        try:
+            return original(order)
+        finally:
+            broker._quotes["AAA"] = 100
+
+    broker.price = quoted
+    assert run(broker, targets={"AAA": 0}) == 0
+    assert bool(broker.placed) == sent
+
+
+@pytest.mark.parametrize("stop", ["loss", "lag", "paper"])
+@pytest.mark.parametrize("call", range(16))
+def test_one_failed_ledger_call_cannot_lose_a_stop(run, monkeypatch, stop, call):
+    """Codex's sequence: storage fails once while a stop is stored, then the evidence is gone."""
+    prices("CCC", close_px=98 if stop == "lag" else 100)
+    broker = Statement()
+    broker._quotes["CCC"] = 100
+    assert run(broker, 9, {"CCC": 1}) == 0
+    broker._positions, broker._deployed, broker._buying_power = {"CCC": 50}, 50, 2450
+    if stop == "paper":
+        assert run(broker, 10, {}) == 0
+    returns = Path("journal/forward/mean_reversion_real/returns.csv")
+    kept, left, seen = returns.read_text(), [], []
+    if stop == "paper":
+        returns.write_text(kept.replace("2026-12-09,0", "2026-12-09,0.001"))
+    broker._realized_pnl = -200 if stop == "loss" else 0
+    # The statement itself shows a loss. The comparison with paper has to work out the other two.
+    source, name = (broker, "get_swing_account") if stop == "loss" else (swing_risk, "review")
+    original = getattr(source, name)
+
+    def read(*args):
+        if not seen:
+            left.append(call)
+        seen.append(True)
+        return original(*args)
+
+    def execute(self, *args):
+        if left and left[0] == 0:
+            left.clear()
+            raise sqlite3.OperationalError("simulated storage failure")
+        left[:] = [n - 1 for n in left]
+        return sqlite3.Connection.execute(self, *args)
+
+    with monkeypatch.context() as env:
+        env.setattr(source, name, read)
+        env.setattr(swing_trade.swing_orders.Ledger, "execute", execute, raising=False)
+        assert run(broker, 10, {"BBB": 1}) != 0
+    assert seen and (call > 2 or not left)  # the failure did happen
+    returns.write_text(kept)
+    prices("CCC")
+    broker._realized_pnl = 0
+    assert run(broker, 10, {"BBB": 1}) != 0 and len(broker.placed) == 1
+    assert sum(e["event"] in ("swing_session_stopped", "swing_risk_halted") for e in events()) == 1
+
+
+def test_a_retried_receipt_is_judged_by_the_same_open(run, monkeypatch):
+    """Codex's sequence: the halt fails to store once, and the open changes before the second try."""
+    broker = Statement(positions={"AAA": 50}, total_position_value_usd=50)
+    broker._quotes["AAA"] = 99
+    broker._positions["AAA"] = broker._deployed = 99
+    original, failed = swing_trade.swing_orders._halt, []
+
+    def fail(ledger, reason):
+        if not failed:
+            failed.append(reason)
+            prices(open_px=99)
+            raise sqlite3.OperationalError("simulated storage failure")
+        original(ledger, reason)
+
+    monkeypatch.setattr(swing_trade.swing_orders, "_halt", fail)
+    assert run(broker, targets={"AAA": 0}) != 0
+    assert failed == ["execution more than 0.5% worse than next open"]
+    with sqlite3.connect("ledger/swing_orders.sqlite3") as db:
+        assert db.execute("SELECT halt FROM swing_owner").fetchone() == ("reference price changed",)
+        assert db.execute("SELECT reference FROM swing_fills").fetchall() == [("100",)]
+
+
+@pytest.mark.parametrize("change", ["none", "changed", "missing"])
+@pytest.mark.parametrize("first", ["queued", "lost"])
+def test_the_first_open_read_for_an_order_counts_for_good(run, first, change):
+    """Codex's sequence: nothing has filled when the open is read, and the open changes before the fill."""
+    broker = Statement(positions={"AAA": 99}, total_position_value_usd=99)
+    broker._quotes["AAA"] = 99
+    broker.report = dict(status="queued", filled_quantity=0.0, executions=())
+    submit = broker.submit_order
+    if first == "lost":  # only the pricing step before it has read the open
+        def lost(order, key):
+            submit(order, key)
+            raise TimeoutError("response lost")
+        broker.submit_order = lost
+    assert run(broker, targets={"AAA": 0}) != 0 and len(broker.placed) == 1
+    (key, order), = broker._orders.items()
+    broker._orders[key] = replace(order, status="filled", filled_quantity=1.0,
+                                  executions=(Execution("late", "2026-12-10", 1.0, 99),))
+    if change == "changed":
+        prices(open_px=99)
+    elif change == "missing":
+        (swing_risk.OPENS / "AAA.csv").unlink()
+    assert run(broker, targets={"BBB": 1}) != 0 and len(broker.placed) == 1
+    with sqlite3.connect("ledger/swing_orders.sqlite3") as db:
+        assert db.execute("SELECT halt FROM swing_owner").fetchone()[0] in (
+            "reference price changed", "execution more than 0.5% worse than next open")
+        assert db.execute("SELECT open FROM swing_opens").fetchall() == [("100",)]
+        assert db.execute("SELECT reference FROM swing_fills").fetchall() == [("100",)]
+
+
+@pytest.mark.parametrize("flaw", ["no details", "unknown state", "no conversion"])
+def test_an_open_that_arrives_with_a_flawed_receipt_counts(run, flaw):
+    """Codex's sequence: the open first appears beside a receipt that cannot be accepted yet."""
+    broker = Statement()
+    open_file = swing_risk.OPENS / "AAA.csv"
+    submit = broker.submit_order
+    good = dict(status="filled", filled_quantity=.5, order_quantity=.5, conversion_price_usd=101.0,
+                executions=(Execution("a", "2026-12-10", .49, 101.0), Execution("b", "2026-12-10", .01, 100.0)))
+    broker.report = good | {"no details": dict(executions=()), "unknown state": dict(status="mystery"),
+                            "no conversion": dict(conversion_price_usd=None)}[flaw]
+
+    def arriving(order, key):
+        prices()
+        return submit(order, key)
+
+    open_file.unlink()
+    broker.submit_order = arriving
+    assert run(broker) != 0
+    (key, order), = broker._orders.items()
+    broker._orders[key] = replace(order, **good)
+    prices(open_px=101)
+    assert run(broker, targets={"BBB": 1}) != 0 and len(broker.placed) == 1
+    with sqlite3.connect("ledger/swing_orders.sqlite3") as db:
+        assert db.execute("SELECT halt FROM swing_owner").fetchone() == ("reference price changed",)
+
+
+def test_a_changed_open_fails_the_run_even_if_the_purchase_is_refused(run):
+    """Codex's sequence: the purchase is refused either way, but the second run also finds a changed open."""
+    broker = Statement()
+    broker._quotes["AAA"] = 101
+    assert run(broker) == 0 and not broker.placed
+    prices(open_px=99)
+    assert run(broker) != 0 and not broker.placed
+    assert events()[-1]["event"] == "swing_risk_halted"
+
+
+@pytest.mark.parametrize("hole", ["close", "earlier day"])
+def test_a_missing_value_cannot_hide_a_changed_paper_return(run, hole):
+    """Codex's sequence: the return changes while something else stops the comparison, then both are put back."""
+    broker = Statement()
+    assert run(broker) == 0
+    broker.post()
+    assert run(broker, 11, {}) == 0
+    returns, closes = Path("journal/forward/mean_reversion_real/returns.csv"), Path("data/AAA.csv")
+    kept, bars = returns.read_text(), closes.read_text()
+    if hole == "close":
+        returns.write_text(kept.replace("2026-12-09,0", "2026-12-09,0.001"))
+        closes.write_text("\n".join(line for line in bars.splitlines() if "2026-12-09" not in line) + "\n")
+    else:
+        returns.write_text(kept.replace("2026-12-09,0\n", "").replace("2026-12-10,0", "2026-12-10,0.001"))
+    assert run(broker, 11, {"BBB": 1}) != 0
+    returns.write_text(kept)
+    closes.write_text(bars)
+    assert run(broker, 11, {"BBB": 1}) != 0 and len(broker.placed) == 1
+    assert [e["reason"] for e in events() if e["event"] == "swing_risk_halted"] == [
+        "previously measured paper return changed"]
+
+
+def test_a_failed_comparison_keeps_what_the_statement_proved(run):
+    """Codex's sequence: the paper record lacks a day, then an older statement hides the purchase."""
+    broker = Statement()
+    assert run(broker) == 0
+    returns = Path("journal/forward/mean_reversion_real/returns.csv")
+    kept = returns.read_text()
+    returns.write_text(kept.replace("2026-12-09,0\n", ""))
+    clock = broker.clock
+    broker.clock = lambda: datetime.fromisoformat("2026-12-11T15:10+00:00")
+    broker.post()
+    assert run(broker, 10, {"BBB": 1}) != 0
+    returns.write_text(kept)
+    with sqlite3.connect("ledger/swing_orders.sqlite3") as db:
+        assert db.execute("SELECT count(*) FROM swing_bookings").fetchone() == (1,)
+    broker.clock = lambda: datetime.fromisoformat("2026-12-11T15:05+00:00")
+    broker.post(value=0, cash=2500)
+    assert run(broker, 10, {"BBB": 1}) != 0 and len(broker.placed) == 1
+    broker.clock = lambda: clock() + timedelta(minutes=30)
+    broker.post()
+    assert run(broker, 10, {"BBB": 1}) == 0 and len(broker.placed) == 2
+
+
+def test_a_measured_day_is_kept_when_a_later_one_is_missing(run):
+    broker = Statement()
+    assert run(broker) == 0
+    broker.post()
+    returns = Path("journal/forward/mean_reversion_real/returns.csv")
+    kept = returns.read_text()
+    returns.write_text(kept.replace("2026-12-10,0\n", ""))
+    assert run(broker, 11, {"BBB": 1}) != 0
+    returns.write_text(kept.replace("2026-12-09,0", "2026-12-09,0.001"))
+    assert run(broker, 11, {"BBB": 1}) != 0 and len(broker.placed) == 1
+    assert events()[-1]["reason"] == "previously measured paper return changed"
+
+
+@pytest.mark.parametrize("value,price,sent", [
+    (105, 105, False),  # Codex's case: 0.047619 shares are worth $4.999995
+    (105, 105.01, True), (110, 110, True), (110, 54, False),
+    (200, 10, True)])  # half a share, worth exactly $5
+def test_a_trim_below_the_minimum_trade_is_not_sent(run, value, price, sent):
+    broker = Statement(positions={"AAA": value}, total_position_value_usd=value)
+    broker._quotes["AAA"] = value
+
+    class Moved:
+        """The price moves between the statement and the order."""
+        def __init__(self, price):
+            self.original, self.price = broker.price, price
+
+        def __call__(self, order):
+            broker._quotes["AAA"] = self.price
+            try:
+                return self.original(order)
+            finally:
+                broker._quotes["AAA"] = value
+
+    prices(open_px=price)
+    broker.price = Moved(price)
+    assert (run(broker, targets={"AAA": 1, "BBB": 0}, size=50) == 0) and bool(broker.placed) == sent
+    assert any("less than the minimum trade" in e.get("reason", "") for e in events()) != sent
+
+
 @pytest.mark.parametrize("cash,sound", [(2449.94, True), (2449.935, True), (2449.915, False)])
 def test_cash_booked_in_whole_cents_still_agrees(run, cash, sound):
     """Ten executions of $5.0025 each cost $50.025. Booked one by one, up to 5 cents can go missing."""
@@ -696,6 +1041,19 @@ def test_a_ledger_opens_only_with_amounts_that_a_statement_can_write(run, cash, 
     broker._buying_power, broker._quotes["AAA"] = cash, 1.0
     assert (run(broker, targets={"AAA": 0}) == 0) == opens
     assert len(broker.placed) == opens
+
+
+@pytest.mark.parametrize("mark,opens", [(50, True), (50.005, False)])
+def test_the_opening_limit_counts_the_higher_value_of_the_holdings(run, mark, opens):
+    """Codex's case: the total may be a cent below the sum of the marks."""
+    class Rounded(Statement):
+        def get_swing_account(self):
+            snapshot = super().get_swing_account()
+            return replace(snapshot, account=replace(snapshot.account, total_position_value_usd=50.0))
+
+    broker = Rounded(positions={"AAA": mark}, total_position_value_usd=mark)
+    broker._buying_power, broker._quotes["AAA"] = 1e12 - 50, mark * 2
+    assert (run(broker, targets={}) == 0) == opens
 
 
 @pytest.mark.parametrize("held,sent", [(999_999_995, True), (999_999_996, False)])
@@ -1099,3 +1457,75 @@ def test_a_ledger_starts_only_after_a_scored_paper_day(run, scored):
         assert not db.execute("SELECT * FROM swing_start").fetchall()
     returns.write_text("date,net\n2026-12-08,0\n")
     assert run(broker) == 0
+
+
+@pytest.mark.parametrize("target", [
+    "execute", "executemany", "executescript", "commit", "leave transaction", "account", "submit",
+    "open", "fstat", "stat", "lstat", "read", "write", "fsync", "close", "replace", "unlink",
+    "short read", "short write"])
+def test_one_failure_anywhere_changes_nothing_in_the_end(run, monkeypatch, target):
+    """Buy, sell and compare over three sessions. Each call fails once in turn, and a rerun must catch up.
+
+    The first purchase is also refused by the last check before dispatch.
+    """
+    ledger_type, left = swing_trade.swing_orders.Ledger, []
+
+    def failing(original, after=False):
+        def call(*args, **kwargs):
+            if target in ("stat", "lstat") and "ledger" not in str(args[0]):
+                return original(*args, **kwargs)
+            left[:] = [n - 1 for n in left]
+            if left != [-1]:
+                return original(*args, **kwargs)
+            left.clear()
+            if target == "short read":
+                return original(*args)[:16]
+            if target == "short write":  # no error, only a smaller count
+                return original(args[0], args[1][:16])
+            if after:  # the broker acted, or the file was closed, but the answer was lost
+                original(*args, **kwargs)
+            raise OSError("simulated failure")
+        return call
+
+    def leave(self, kind, *rest):
+        if kind is None:
+            left[:] = [n - 1 for n in left]
+            if left == [-1]:
+                left.clear()
+                self.rollback()
+                raise sqlite3.OperationalError("simulated failure")
+        return sqlite3.Connection.__exit__(self, kind, *rest)
+
+    for n in itertools.count():
+        broker, left[:] = Statement(), [n]
+        monkeypatch.setattr(swing_trade, "SWING_STATE", Path(f"ledger{n}").absolute())
+        with monkeypatch.context() as env:
+            if target == "leave transaction":
+                env.setattr(ledger_type, "__exit__", leave, raising=False)
+            elif target == "account":
+                broker.get_swing_account = failing(broker.get_swing_account)
+            elif target == "submit":
+                broker.submit_order = failing(broker.submit_order, after=True)
+            elif target.startswith("short"):
+                env.setattr(os, target[6:], failing(getattr(os, target[6:])))
+            elif hasattr(sqlite3.Connection, target):
+                env.setattr(ledger_type, target, failing(getattr(sqlite3.Connection, target)), raising=False)
+            else:
+                env.setattr(os, target, failing(getattr(os, target), after=target == "close"))
+            for day, targets, value, cash in ((9, {"AAA": 1}, 50, 2450), (10, {"AAA": 0}, 0, 2500), (11, {}, 0, 2500)):
+                checks = iter([None] * 3 + [ValueError("refused")] if day == 9 else [])
+
+                def check():
+                    if error := next(checks, None):
+                        raise error
+
+                assert any(run(broker, day, targets, log=f"orders{n}.jsonl", check=check) == 0
+                           for _ in range(4)), (n, day)
+                broker.post(value=value, cash=cash)
+        assert [o.side for o in broker.placed] == ["buy", "sell"], n
+        with sqlite3.connect(f"ledger{n}/swing_orders.sqlite3") as db:
+            assert db.execute("SELECT halt, loss_day FROM swing_owner").fetchall() == [(None, None)]
+            assert db.execute("SELECT count(*) FROM swing_days").fetchone() == (2,)
+        if left:  # no call was left to fail
+            assert n > 0
+            break

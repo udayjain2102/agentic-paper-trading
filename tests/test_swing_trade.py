@@ -181,6 +181,29 @@ def test_halt_file_prevents_broker_construction(swing_cli, monkeypatch):
     assert swing_trade.main(argv) != 0
 
 
+@pytest.mark.parametrize("started", [False, True])
+@pytest.mark.parametrize("check", range(2, 7))
+def test_a_record_published_while_prices_are_read_stops_the_order(swing_cli, monkeypatch, check, started):
+    """Codex's sequence: a new target arrives while a check, the last one included, still reads the prices."""
+    argv, record, day, _ = swing_cli
+    Path("data").mkdir()
+    Path("data/ZZZ.csv").write_text("prices")
+    broker, read, checks = MockBroker(), swing_trade._read, []
+
+    def publish(path):
+        if path.name == "ZZZ.csv":
+            checks.append(path)
+            if len(checks) == check and started:
+                (record / ".pending").mkdir()
+            elif len(checks) == check:
+                write_pos(record, "AAA", [(day.isoformat(), 0.0, "ok")])
+        return read(path)
+
+    monkeypatch.setattr(swing_trade, "_read", publish)
+    monkeypatch.setattr(swing_trade, "_build_broker", lambda _: broker)
+    assert swing_trade.main(argv) != 0 and len(checks) == check and not broker.placed
+
+
 def test_halt_file_created_during_target_selection_prevents_connection(swing_cli, monkeypatch):
     argv, record, *_ = swing_cli
     read_targets = swing_trade._live_record_targets
@@ -2428,6 +2451,140 @@ def test_dispute_cannot_hide_a_lost_execution_or_changed_open(tmp_path, monkeypa
         assert ("executions exceed" if fault == "disappeared" else fault) in _halt(ledger)
 
 
+@pytest.mark.parametrize("fault", ["lock", "pragma", "tables", "owner", "binding"])
+@pytest.mark.parametrize("known", [False, True])
+def test_a_failed_first_setup_can_be_repeated(tmp_path, monkeypatch, fault, known):
+    """Codex's sequence: storage fails once while a new ledger is set up. One that exists must never be removed."""
+    identity, path = MockBroker().get_swing_identity(), tmp_path / "state" / "ledger.sqlite3"
+    if known:
+        with swing_orders.locked_ledger(path, identity) as ledger:
+            swing_orders.reserve(ledger, "2026-12-09", Order("AAA", "buy", 250.0), True)
+    failed = []
+
+    def failing(name, original, matches=lambda *_: True):
+        def call(*args):
+            if matches(*args):
+                failed.append(name)
+                raise BlockingIOError if name == "lock" else sqlite3.OperationalError("simulated failure")
+            return original(*args)
+        return call
+
+    connection = sqlite3.Connection
+    with monkeypatch.context() as env:
+        if fault == "lock":
+            env.setattr(swing_orders.fcntl, "flock", failing("lock", None))
+        elif fault == "binding":
+            env.setattr(swing_orders.os, "fsync", failing("binding", None))
+        elif fault == "tables":
+            env.setattr(swing_orders.Ledger, "executescript", failing("tables", None), raising=False)
+        else:
+            text = "PRAGMA synchronous" if fault == "pragma" else "swing_owner"
+            env.setattr(swing_orders.Ledger, "execute", failing(
+                fault, connection.execute, lambda self, sql, *_: text in sql), raising=False)
+        try:
+            with swing_orders.locked_ledger(path, identity):
+                pass
+        except (ValueError, sqlite3.Error):
+            assert failed
+        else:
+            assert known and not failed  # an existing ledger needs neither its tables nor its binding again
+    assert known or not list(path.parent.iterdir())
+    with swing_orders.locked_ledger(path, identity) as ledger:
+        assert ledger.execute("SELECT count(*) FROM swing_orders").fetchone()[0] == known
+
+
+def test_a_failed_first_setup_removes_only_its_own_files(tmp_path, monkeypatch):
+    identity, path = MockBroker().get_swing_identity(), tmp_path / "state" / "ledger.sqlite3"
+
+    def swap(*_):
+        path.with_suffix(".lock").rename(tmp_path / "old")
+        path.with_suffix(".lock").write_text("someone else's")
+        raise sqlite3.OperationalError("simulated failure")
+
+    monkeypatch.setattr(swing_orders.Ledger, "executescript", swap, raising=False)
+    with pytest.raises(sqlite3.Error), swing_orders.locked_ledger(path, identity):
+        pass
+    assert [file.read_text() for file in path.parent.iterdir()] == ["someone else's"]
+
+
+def test_a_failure_while_a_new_ledger_is_used_keeps_it(tmp_path):
+    identity, path = MockBroker().get_swing_identity(), tmp_path / "state" / "ledger.sqlite3"
+    with pytest.raises(RuntimeError), swing_orders.locked_ledger(path, identity) as ledger:
+        swing_orders.reserve(ledger, "2026-12-09", Order("AAA", "buy", 250.0), True)
+        raise RuntimeError
+    with swing_orders.locked_ledger(path, identity) as ledger:
+        assert ledger.execute("SELECT count(*) FROM swing_orders").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("call", range(4))
+def test_one_storage_failure_cannot_strand_an_unsent_order(tmp_path, monkeypatch, call):
+    """Codex's sequence: the order is refused before dispatch, and removing it from the ledger fails once."""
+    identity, path, journal = _evidence_ledger(tmp_path, monkeypatch)
+    order, broker, left = Order("AAA", "buy", 250.0), MockBroker(), []
+
+    def execute(self, *args):
+        if left and left[0] == 0:
+            left.clear()
+            raise sqlite3.OperationalError("simulated storage failure")
+        left[:] = [n - 1 for n in left]
+        return sqlite3.Connection.execute(self, *args)
+
+    def refuse():
+        left.append(call)
+        raise ValueError("session closed")
+
+    monkeypatch.setattr(swing_orders.Ledger, "execute", execute, raising=False)
+    with swing_orders.locked_ledger(path, identity) as ledger:
+        intent = swing_orders.reserve(ledger, "2026-12-09", order, True)
+        with pytest.raises(ValueError, match="session closed"):
+            swing_orders.submit(ledger, broker, journal, intent, broker.price(order), refuse)
+        assert call > 1 or not left  # the failure did happen
+        left.clear()
+        assert not broker.placed and ledger.execute("SELECT count(*) FROM swing_orders").fetchone()[0] == 0
+        assert sum("swing_order_not_sent" in row[0] for row in ledger.execute(
+            "SELECT payload FROM swing_events")) == 1
+
+
+def test_the_mark_of_an_unreadable_receipt_survives_one_storage_failure(tmp_path, monkeypatch):
+    """Codex's sequence: a fill of 9007199254740993 cannot be processed, and storing that fails once."""
+    identity, path, journal = _evidence_ledger(tmp_path, monkeypatch)
+    original, failures = swing_orders.record, iter([True])
+
+    def fail(ledger, event, **fields):
+        if event == "swing_order_unresolved" and next(failures, False):
+            raise sqlite3.OperationalError("simulated storage failure")
+        original(ledger, event, **fields)
+
+    with swing_orders.locked_ledger(path, identity) as ledger:
+        key = swing_orders.reserve(ledger, "2026-12-09", Order("AAA", "buy", 250.0), True).client_order_id
+        monkeypatch.setattr(swing_orders, "record", fail)
+        for status, filled in (("partially_filled", 9007199254740993), ("cancelled", 0.0)):
+            intent = _intent(ledger, key)
+            receipt = replace(_receipt_snapshot(intent, identity, status=status), filled_quantity=filled)
+            assert _feed(ledger, journal, intent, receipt).status == "unknown"
+            assert _stored(ledger, key)["unreadable"]
+        assert not next(failures, False)
+
+
+@pytest.mark.parametrize("call", range(3))
+def test_one_storage_failure_cannot_lose_the_first_open(tmp_path, monkeypatch, call):
+    identity, path, _ = _evidence_ledger(tmp_path, monkeypatch)
+    calls = iter(range(99))
+
+    def execute(self, *args):
+        if next(calls) == call:
+            raise sqlite3.OperationalError("simulated storage failure")
+        return sqlite3.Connection.execute(self, *args)
+
+    with swing_orders.locked_ledger(path, identity) as ledger:
+        with monkeypatch.context() as env:
+            env.setattr(swing_orders.Ledger, "execute", execute, raising=False)
+            assert swing_orders.next_open(ledger, "AAA", "2026-12-09") == 100
+        monkeypatch.setattr(swing_risk, "_opens", lambda _: _marks()["open"] * .99)
+        assert swing_orders.next_open(ledger, "AAA", "2026-12-09") == 100
+        assert _halt(ledger) == "reference price changed"
+
+
 def test_missing_open_cannot_hide_a_reversed_execution(tmp_path, monkeypatch):
     identity, path, journal = _evidence_ledger(tmp_path, monkeypatch)
 
@@ -3164,6 +3321,24 @@ def test_an_approval_that_claims_shares_is_not_trusted(tmp_path, monkeypatch):
         assert _feed(ledger, journal, _intent(ledger, intent.client_order_id), declined).status == "declined"
 
 
+@pytest.mark.parametrize("missing", [{"executions": None}, {"filled_quantity": None},
+                                     {"filled_quantity": float("nan"), "executions": None}])
+@pytest.mark.parametrize("outcome", ["declined", "expired"])
+@pytest.mark.parametrize("late", [("broker-1", "new"), ("broker-1", None)])
+def test_an_incomplete_decline_is_as_final_as_a_complete_one(tmp_path, monkeypatch, missing, outcome, late):
+    """Codex's sequence: a contradictory broker order must not be pinned after a decline whose details are late."""
+    identity, path, journal = _evidence_ledger(tmp_path, monkeypatch)
+    with swing_orders.locked_ledger(path, identity) as ledger:
+        key = swing_orders.reserve(ledger, "2026-12-09", Order("AAA", "buy", 250.0), True).client_order_id
+        ended = _receipt_snapshot(_intent(ledger, key), identity, broker=None, status=None, filled=0.0,
+                                  approval_id="A", approval_status=outcome)
+        late = replace(ended, broker_order_id=late[0], status=late[1])
+        for receipt in (replace(ended, **missing), late):
+            assert _feed(ledger, journal, _intent(ledger, key), receipt).status == "unknown"
+        assert _intent(ledger, key).broker_order_id is None
+        assert _feed(ledger, journal, _intent(ledger, key), ended).status == outcome
+
+
 def test_a_proven_overspend_halts_before_the_open_is_known(tmp_path, monkeypatch):
     identity, path, journal = _evidence_ledger(tmp_path, monkeypatch)
 
@@ -3438,6 +3613,32 @@ def test_a_preview_shrinks_and_reserves_like_a_simulation(swing_cli, monkeypatch
     assert swing_trade.main(argv) == 0
     shown = capsys.readouterr().out
     assert "INTENDED buy AAA $250.00" in shown and "INTENDED buy BBB $149.25" in shown
+
+
+@pytest.mark.parametrize("mode", ["--dry-run", "--live"])
+@pytest.mark.parametrize("held,positions,orders,sent", [
+    (0, 3, 3, "AAA BBB CCC"), (.01, 3, 3, "AAA BBB"), (0, 2, 3, "AAA BBB"), (0, 3, 2, "AAA BBB")])
+def test_a_preview_and_a_simulation_accept_the_same_purchases(
+        swing_cli, monkeypatch, capsys, mode, held, positions, orders, sent):
+    """Codex's case: three times $5.04 is exactly the limit, but as floats it is above $15.12."""
+    argv, record, day, journal = swing_cli
+    cfg = swing_trade.load()
+    cfg.strategy.universe = ["AAA", "BBB", "CCC"]
+    cfg.limits = replace(LIMITS, total_deployed_max_usd=15.12, max_new_positions_per_run=positions,
+                         max_orders_per_run=orders)
+    write_run(record, cfg.strategy.universe)
+    write_pos(record, "CCC", [(day, 1.0, "ok")])
+    argv = [mode, *argv[1:], "--managed-symbol", "CCC"]
+    broker = MockBroker(quotes=dict.fromkeys(("AAA", "BBB", "CCC", "ZZZ"), 100),
+                        positions={"ZZZ": held} if held else {}, total_position_value_usd=held)
+    monkeypatch.setattr(swing_trade, "_build_broker", lambda _: broker)
+    assert swing_trade.main(argv) == 0
+    rows = [json.loads(line) for line in journal.read_text().splitlines()]
+    event = "order_intended" if mode == "--dry-run" else "swing_order_intent"
+    assert " ".join(r["symbol"] for r in rows if r["event"] == event) == sent
+    assert len(broker.placed) == (len(sent.split()) if mode == "--live" else 0)
+    shown = capsys.readouterr().out
+    assert ("over cap $15.12" in shown) == bool(held)
 
 
 BAD = Execution("bad", "2026-12-10", float("nan"), 100.0)

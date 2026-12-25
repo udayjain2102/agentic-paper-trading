@@ -75,11 +75,13 @@ result, but a verified approval outcome is final and must be repeated
 identically, and a known order or approval never disappears. The first trusted
 broker order fixes for good whether there was an approval, so one that first
 appears later blocks the run while it is reported, but it is not remembered.
-Approval-only orders have no broker order ID yet; direct orders may have no
-approval evidence at all. Approval disappearance is not proof of decline, and
-approval success is not permission to submit again.
+The same holds for a broker order that first appears after the approval was
+declined or expired, even if the quantity or the execution list of that outcome
+could not be read yet. Approval-only orders have no broker order ID yet; direct
+orders may have no approval evidence at all. Approval disappearance is not
+proof of decline, and approval success is not permission to submit again.
 
-The version 5 ledger stores the normalized lifecycle state, the ordered and
+The version 6 ledger stores the normalized lifecycle state, the ordered and
 cumulative filled shares, their executed dollars, the pinned identifiers, the
 raw approval status and the raw broker order state. An order moves through
 `approval_pending`, `awaiting_order`, `submitted`, `inactive`,
@@ -100,14 +102,28 @@ again before dispatch. It also rechecks the confirmed session and account, and
 honors `HALT` in the working directory, project root or private state
 directory. It compares the configuration, record metadata, decision inputs,
 paper returns and every file in the price cache with the bytes read before
-planning. A change stops the batch even if it leaves a limit or signal
-unchanged. The limits, strategy, targets and the comparison with paper all come
-from private temporary copies of those same bytes, so swapping one of these
-files while it is read and then restoring it cannot affect an order. The
-session opens are the exception: they may arrive during a batch, so they are
-read when needed. A missing `config.yaml` stops the command. The command
-rechecks realized loss after a sale. The session's order and new-position
-counts survive retries.
+planning. It does so after every account statement, before it applies the loss
+limit or compares the results with paper, and again right before dispatch. A
+change stops the batch even if it leaves a limit or signal unchanged, but it
+ends neither the session nor the simulation: a run that waited while a file was
+corrected is refused, and a rerun uses the new file. Each comparison reads the
+paper record last and refuses a record whose update is not finished. It takes
+no lock on it, because the daily paper run fails if it finds one. A file that
+changes after the last comparison, within moments of dispatch, therefore counts
+as changed after the order. The limits, strategy, targets and the comparison
+with paper all come from private temporary copies of those same bytes, so
+swapping one of these files while it is read and then restoring it cannot
+affect an order. The session opens are the exception: they may arrive during a
+batch, so they are read when needed. A missing `config.yaml` stops the command.
+The command rechecks realized loss after a sale. The ledger keeps the lowest
+realized P&L that any statement showed in each session, even if a delayed run
+for an earlier day read it. Every run judges its session by that number and its
+own limit. Once the limit is hit, the session has ended: no later order is
+sent, exits included, even if another sale brings the total back or the limit
+is raised. A delayed run for an earlier day cannot replace that stop, and is
+refused too. Reconciliation still runs, and the next session starts afresh. A
+halt for bad fills or for lagging the paper record is different: it has no end
+date. The session's order and new-position counts survive retries.
 
 An unknown, in-flight or partially filled order blocks further submissions.
 Reconciliation uses the mock-only logical `lookup_order(client_order_id)`
@@ -134,14 +150,18 @@ with selected observed fields: states and identifiers if they are text, else
 only their type, and quantities and the conversion price if they are finite
 numbers. The event does not include the executions.
 
-A receipt that cannot be processed, because of a storage error, unsafe ledger
-file permissions or a number without an exact floating-point value, is tried
-once more. If that also fails, the order is marked `unreadable` and blocks
-until a person checks it, because no later receipt can show what was lost. A
-price with such a number rejects its order before it is sent. The mark is
-separate from every quantity. If the ledger cannot be written at all, the
-command stops with an error. That receipt is then gone, as after a crash, and
-only the broker's next answer can show it again.
+A receipt that cannot be processed is tried once more. If that also fails, the
+order is marked `unreadable` and blocks until a person checks it, because no
+later receipt can show what was lost. The cause can be a storage error, unsafe
+ledger file permissions, or an order quantity, conversion price or filled
+quantity without an exact floating-point value. A quoted price without one
+rejects its order before it is sent. Execution quantities, prices and fees are
+stored as exact fractions and need none. The mark is separate from every
+quantity. If the ledger cannot be written at all, the command stops with an
+error. That receipt is then gone, as after a crash, and only the broker's next
+answer can show it again. Storing a daily-loss stop, or a halt from the
+comparison with paper, is also tried twice. If both tries fail, the command
+stops with an error and does not remember the stop.
 
 Trusted evidence is stored even when it cannot settle the order. Approval
 outcomes, final states and well-formed executions are remembered from the first
@@ -206,9 +226,10 @@ $0.51. Pending buys reserve their actual cost, fees and half a cent for each
 execution from cash. They count toward exposure at the current quote or the
 account's mark per share, whichever is higher, and so do shares of the same
 symbol already held. Without a quote the run blocks. An execution seen in the
-account is recorded permanently and can never count as pending again. Even a
-reflected sale cannot fund a new buy during that batch: purchases and their
-fees must fit in the cash it opened with.
+account is recorded permanently and can never count as pending again, even if
+the comparison with paper then fails. Even a reflected sale cannot fund a new
+buy during that batch: purchases and their fees must fit in the cash it opened
+with.
 
 A pending sale blocks new buys because its realized loss is not yet known. A
 statement from before the sale could match the shares and cash after it and
@@ -234,26 +255,26 @@ the broker converts a buy once, at a reported price, into shares cut or rounded
 at the sixth decimal. It reads that price before the final checks and fills at
 it, so nothing is read between those checks and the order. An order without a
 quote, or one too small to buy any shares, is rejected before anything is
-stored. So is a purchase whose rounded shares would cost more than 0.5% above
-the order, and one whose price or shares do not belong to the order that was
-checked. The other orders continue and a rerun can try it again. That
-conversion is only simulated: the ledger does not store it or compare it with
-the receipt. A receipt for a broker order must report its own quantity, and for
-a purchase its own conversion price. The two must fit the order's dollars.
-Because the real rounding is unknown, any quantity that differs by strictly
-less than one millionth of a share is accepted. The first receipt with a
-recognized state pins both, even if the price is not the one read before
-dispatch, and a missing, inconsistent or changed conversion then blocks the
-run. An order is complete when its filled shares equal its ordered shares.
-Shares are added as exact decimals, so nothing is rounded away. A statement
-writes each holding as a float, so a ledger only opens with holdings of up to a
-billion shares in whole millionths, and with at most a trillion dollars in cash
-and positions. A purchase that would leave any other holding is rejected before
-it is sent. Within those limits a statement can write every holding that a fill
-in whole millionths leaves. A real broker that filled in finer parts could
-leave one that no statement writes exactly, and that would block the ledger.
-The real broker's rounding, and whether it reports either number, are
-unverified.
+stored. So is an order worth more than $1 quadrillion, a purchase whose rounded
+shares would cost more than 0.5% above the order, and one whose price or shares
+do not belong to the order that was checked. The other orders continue and a
+rerun can try it again. That conversion is only simulated: the ledger does not
+store it or compare it with the receipt. A receipt for a broker order must
+report its own quantity, and for a purchase its own conversion price. The two
+must fit the order's dollars. Because the real rounding is unknown, any
+quantity that differs by strictly less than one millionth of a share is
+accepted. The first receipt with a recognized state pins both, even if the
+price is not the one read before dispatch, and a missing, inconsistent or
+changed conversion then blocks the run. An order is complete when its filled
+shares equal its ordered shares. Shares are added as exact decimals, so nothing
+is rounded away. A statement writes each holding as a float, so a ledger only
+opens with holdings of up to a billion shares in whole millionths, and with at
+most a trillion dollars in cash and positions. A purchase that would leave any
+other holding is rejected before it is sent. Within those limits a statement
+can write every holding that a fill in whole millionths leaves. A real broker
+that filled in finer parts could leave one that no statement writes exactly,
+and that would block the ledger. The real broker's rounding, and whether it
+reports either number, are unverified.
 
 Dollars come from the executions. A purchase can therefore cost slightly more
 or less than its order. Its cost with fees may exceed the order by at most
@@ -275,28 +296,30 @@ Within a batch, the dollars actually paid, plus fees, reduce the cash left for
 the next buy. Exposure is measured differently: it is the current market value
 of the shares, and never less than the opening exposure plus the dollars the
 batch has paid. The new purchase is added to the higher of the two. It is added
-up exactly, so rounding can neither hide an amount above the limit nor refuse
-one that just fits. Once a purchase has a price, its rounded shares and those
-of the same symbol already held count at that price or the account's mark per
-share, whichever is higher. The purchase never counts for less than its
-dollars. One that would fill the limit can therefore be refused. The per-trade
-limit applies to the order's dollars, so a purchase may cost up to 0.5% more
-than that limit. An overrun blocks the next buy if it no longer fits the
-limits.
+up exactly, in previews too, so rounding can neither hide an amount above the
+limit nor refuse one that just fits. Once a purchase has a price, its rounded
+shares and those of the same symbol already held count at that price or the
+account's mark per share, whichever is higher. The purchase never counts for
+less than its dollars. One that would fill the limit can therefore be refused.
+The per-trade limit applies to the order's dollars, so a purchase may cost up
+to 0.5% more than that limit. An overrun blocks the next buy if it no longer
+fits the limits.
 
 An exit sells the entire holding, including a remainder below the minimum
-trade. A trim is cut down to six decimals. A changed price alone does not
-stop a planned order: it is valued again at the latest marks and must pass
-every limit before dispatch. A changed share count does stop it, and so does
-a sale of shares the account does not report as available. An execution that
+trade. A trim is cut down to six decimals. It is refused if those shares are
+worth less than the minimum trade at the price read before sending. A preview
+plans in dollars, so it can still list such a trim. A changed price alone does
+not stop a planned order: it is valued again at the latest marks and must pass
+every limit before dispatch. A changed share count does stop it, and so does a
+sale of shares the account does not report as available. An execution that
 sells more than the holding halts the simulation.
 
 ## Execution checks in the simulator
 
-The version 5 ledger stores each execution ID, quantity, price, fee and
+The version 6 ledger stores each execution ID, quantity, price, fee and
 session, the smallest complete fill that contained it, plus a durable record of
 every execution already inferred as reflected. Opening any other version —
-including versions 3 and 4 — is refused without migration, deletion or
+including versions 3 to 5 — is refused without migration, deletion or
 recreation; preserve older databases for manual reconciliation. The simulation
 assumes a dedicated account with a known opening snapshot and no external
 transfers. A dividend is not handled either. Its cash blocks the run unless it
@@ -312,11 +335,15 @@ continue. A sale is still sent, because refusing it would keep a falling
 position. The opens come from `state/swing_opens/<SYMBOL>.csv`, with the
 columns `date` and `open`. They are separate from the price cache because a
 rule decision needs a cache that ends on the decision day, while its fills need
-the open of the day after. The file may be added or extended during a batch. A
-missing or invalid reference keeps the run blocked, while the receipt itself is
-stored, and a rerun continues once the open is there. Nothing writes these
-files yet, so real use needs an independent source for them. A changed
-confirmed execution or reference blocks retries across restarts.
+the open of the day after. The file may be added or extended during a batch.
+The first valid open read for an order is saved for good, and every receipt is
+judged by it. The command reads it when it prices an order, just before sending
+and with every receipt that is about the order, even one that proves nothing
+else. A different one later halts the simulation. An open that was never read
+keeps the run blocked after an execution, while the receipt itself is stored,
+and a rerun continues once the open is there. Nothing writes these files yet,
+so real use needs an independent source for them. A changed confirmed execution
+blocks retries across restarts.
 
 The daily return divides the change in holdings value plus sale proceeds minus
 purchases and fees by the prior close's holdings value plus purchases. Idle
@@ -325,13 +352,18 @@ the paper return of that day still counts. Returns are compounded over the
 corresponding dated paper decisions and compared. A lag greater than one
 percentage point halts the simulation. Every run measures all days again from
 the current closing prices, so a corrected close changes the comparison without
-stopping it. The ledger keeps each day as first measured. A changed paper
-return halts. The ledger can only start once the paper
-record has a return for the session before the first decision. The record never
-adds a day before its first one, or a day right after an unsettled decision, so
-any other start could wait forever. A later paper day that is never scored,
-because its decision kept failing, blocks further orders, exits included, until
-the owner decides how to treat it. No command records such a decision yet.
+stopping it. The ledger keeps each day as first measured, even if a later day
+cannot be measured yet. Each comparison starts with the paper returns it has
+already measured. A changed one halts, even if a closing price or another day
+is missing. A run that ends before the comparison, for example because its
+targets cannot be chosen, does not check them. A change that is put back before
+the next comparison can therefore go unnoticed, but that comparison uses the
+original return. The ledger can only start once the paper record has a return
+for the session before the first decision. The record never adds a day before
+its first one, or a day right after an unsettled decision, so any other start
+could wait forever. A later paper day that is never scored, because its
+decision kept failing, blocks further orders, exits included, until the owner
+decides how to treat it. No command records such a decision yet.
 
 With separately authorized local read access, the following command lists
 [Robinhood tool metadata](https://robinhood.com/us/en/support/articles/trading-with-your-agent/).
@@ -349,8 +381,16 @@ and accounting behavior. Whether a real broker updates realized P&L together
 with shares and cash is unverified, and so is whether its statements carry a
 time precise enough to put them in order. If realized P&L lags, or a whole
 statement is older than it claims, a buy could pass before the daily-loss stop
-sees the sale. Both must be settled before any live use. An interruption with
-no broker confirmation can leave an order blocked indefinitely. Keep the ledger
-intact and resolve the discrepancy before considering further activity. Any
-future integration would require independent verification and separate owner
-approval under the [going-live runbook](going-live.md).
+sees the sale. Both must be settled before any live use. So must amounts that
+no real broker could send, such as fees or sale proceeds near the largest
+number a computer can hold, or a purchase of a quadrillion shares. A receipt
+with one can leave cash or a holding that no statement can write. The ledger
+then blocks every later order without recording why. An interruption with no
+broker confirmation can leave an order blocked indefinitely. A first run that
+fails while it sets up the ledger removes the files it created. If it is killed
+at that moment, if the removal fails too or if SQLite leaves its own journal
+file behind, the remaining files block every later run until someone checks and
+removes them. Keep the ledger intact and resolve the discrepancy before
+considering further activity. Any future integration would require independent
+verification and separate owner approval under the [going-live
+runbook](going-live.md).

@@ -23,7 +23,6 @@ from .bar_lock import dated_frame
 from .broker import MockBroker, PricedOrder
 from .config import Config, load
 from .evidence import POSITION_PATTERN, csv_source, in_directory, read_json
-from .executor import OrderExecutor
 from .guardrails import (
     Account, Limits, Order, RunState, check_halted, finite_amount, positive_amount, validate_order,
 )
@@ -147,11 +146,14 @@ def _inputs(cfg, eval_dir: Path) -> dict[Path, bytes]:
 
     Prices can move without flipping the final target, and an account may hold any symbol.
     """
+    inputs = {path: _read(path) for path in (CONFIG, *Path("data").glob("*.csv"))}
+    # The record comes last, because a tick may publish while the prices are read. Its writer shows
+    # `.pending` until every file is in place. Taking its lock instead could fail the daily paper run.
+    inputs |= {path: _read(path) for path in (
+        eval_dir / "run.json", *eval_dir.glob("returns.csv"), *eval_dir.glob("pos_*.csv"))}
     if (eval_dir / ".pending").exists() or (eval_dir / ".pending").is_symlink():
         raise ValueError("forward record update pending")
-    files = [CONFIG, eval_dir / "run.json", *eval_dir.glob("returns.csv"), *eval_dir.glob("pos_*.csv"),
-             *Path("data").glob("*.csv")]
-    return {path: _read(path) for path in files}
+    return inputs
 
 
 def _copies(inputs: dict[Path, bytes], eval_dir: Path, root: Path) -> tuple[Path, Path]:
@@ -262,6 +264,8 @@ def _priced(broker: MockBroker, order: Order, decision_date: str) -> PricedOrder
             or not swing_risk.sized(order.quantity, order.notional_usd, priced.shares,
                                     priced.price_usd if dollar_order else None)):
         raise ValueError("the simulated price does not belong to this order")
+    if Fraction(str(priced.shares)) * Fraction(str(priced.price_usd)) > 10**15:
+        raise ValueError("the order is worth more than any statement could show")
     swing_risk.exact_float(priced.price_usd)  # the receipt will repeat it
     return priced
 
@@ -322,6 +326,26 @@ def _check_account(account, limits, ledger, journal):
         raise ValueError("missing or inconsistent account marks, cash or exposure")
 
 
+def _read_account(broker, limits, ledger, journal, decision_date, revalidate):
+    """Read a statement. A daily loss ends the session, even if a later sale wins the money back."""
+    snapshot = broker.get_swing_account()
+    account = snapshot.account
+    # Save what it shows before refusing a delayed run, which may be the only one to see a loss.
+    if isinstance(snapshot.as_of, datetime) and finite_amount(account.realized_pnl_today_usd):
+        account = replace(account, realized_pnl_today_usd=swing_orders.lowest_pnl(ledger, snapshot))
+    swing_risk.statement_time(snapshot, decision_date)
+    # This run may have waited for the ledger. Its old limits or paper returns must not stop a later one.
+    if revalidate is None:
+        raise ValueError("missing swing evidence verification")
+    revalidate()
+    halted, reason = check_halted(account, limits, False)
+    if halted and reason.startswith("Daily loss"):
+        swing_orders.stop_session(ledger, snapshot.identity, decision_date, reason)
+    _check_account(account, limits, ledger, journal)
+    swing_orders.check_session(ledger, decision_date)
+    return snapshot
+
+
 def _run_order_batch(broker: MockBroker, journal: Journal, limits: Limits, targets: dict[str, float],
                      min_trade_usd: float, *, managed: set[str], decision_date: str,
                      eval_dir: Path, bars: Path = Path("data"),
@@ -329,10 +353,10 @@ def _run_order_batch(broker: MockBroker, journal: Journal, limits: Limits, targe
                      revalidate: Callable[[], None] | None = None) -> int:
     if ledger is None:
         opening = broker.get_account()
+        _check_account(opening, limits, ledger, journal)
     else:
-        snapshot = broker.get_swing_account()
+        snapshot = _read_account(broker, limits, ledger, journal, decision_date, revalidate)
         opening = snapshot.account
-    _check_account(opening, limits, ledger, journal)
     cash = Fraction(str(opening.buying_power_usd))
     if ledger is not None:
         capacity = swing_orders.budget(ledger, snapshot, decision_date, eval_dir, broker.get_quote, bars=bars)
@@ -348,8 +372,7 @@ def _run_order_batch(broker: MockBroker, journal: Journal, limits: Limits, targe
     reserved = fees = Fraction(0)
 
     def current_budget(exclude=""):
-        snapshot = broker.get_swing_account()
-        _check_account(snapshot.account, limits, ledger, journal)
+        snapshot = _read_account(broker, limits, ledger, journal, decision_date, revalidate)
         budget = swing_orders.budget(ledger, snapshot, decision_date, eval_dir, broker.get_quote,
                                      exclude=exclude, bars=bars)
         # Even a freshly reflected sale cannot finance another ticket in this batch.
@@ -362,16 +385,22 @@ def _run_order_batch(broker: MockBroker, journal: Journal, limits: Limits, targe
         symbol, side, amount = order.symbol, order.side, order.notional_usd
         if ledger is None:
             _check_account(opening, limits, ledger, journal)
+            exposure = max(Fraction(str(opening.total_position_value_usd)),
+                           sum(Fraction(str(v)) for v in opening.position_values.values())) + reserved
             available = replace(opening, buying_power_usd=swing_risk.affordable(cash - reserved),
-                                total_position_value_usd=opening.total_position_value_usd + float(reserved))
-            amount = _fit(order, available, min_trade_usd).notional_usd
-            preview = OrderExecutor(broker=broker, account=available, limits=limits,
-                                    run_state=state, journal=journal, dry_run=True)
-            result = preview.execute(symbol, side, amount)
-            if result.accepted and side == "buy":
-                reserved += Fraction(str(amount))
-            print(f"  {'INTENDED' if result.accepted else 'REJECTED'} {side} {symbol} "
-                  f"${amount:.2f} {result.reason or ''}")
+                                total_position_value_usd=float(exposure))
+            order = _fit(order, available, min_trade_usd)
+            amount = order.notional_usd
+            allowed, reason = _validate(
+                order, swing_orders.Budget(available, state, set(), False, None, cash, exposure), limits)
+            journal.record("order_intended" if allowed else "order_rejected", symbol=symbol, side=side,
+                           notional_usd=amount, **({} if allowed else {"reason": reason}))
+            if allowed:
+                state.orders_placed += 1
+                if side == "buy":
+                    state.new_positions += symbol not in opening.positions
+                    reserved += Fraction(str(amount))
+            print(f"  {'INTENDED' if allowed else 'REJECTED'} {side} {symbol} ${amount:.2f} {reason or ''}")
             continue
 
         budget = current_budget()
@@ -393,11 +422,17 @@ def _run_order_batch(broker: MockBroker, journal: Journal, limits: Limits, targe
             except ValueError as exc:  # the other orders do not depend on this price
                 allowed, reason = False, str(exc)
             else:
+                opened = swing_orders.next_open(ledger, symbol, decision_date)
+                swing_orders.check_stop(ledger)  # a changed open halts, even if this order is refused
                 # Only purchases: a refused exit would keep a falling position.
                 if side == "buy":
                     allowed, reason = _validate(order, budget, limits)
-                    reason = reason or swing_risk.purchase_breach(order, decision_date)
+                    reason = reason or swing_risk.purchase_breach(order, opened)
                     allowed = reason is None
+                # An exit has no minimum. A trim may fall below it through rounding or a lower price.
+                elif targets[symbol] > 0 and (Fraction(str(order.shares)) * Fraction(str(order.price_usd))
+                                              < Fraction(str(min_trade_usd))):
+                    allowed, reason = False, "The shares of this trim are worth less than the minimum trade."
         if not allowed:
             _audit(ledger, journal, "order_rejected", symbol=symbol, side=side,
                    notional_usd=amount, quantity=order.quantity, reason=reason)
@@ -420,12 +455,11 @@ def _run_order_batch(broker: MockBroker, journal: Journal, limits: Limits, targe
             if not allowed:
                 raise ValueError(reason)
             swing_orders.verify_identity(ledger, broker.get_swing_identity())
-            if revalidate is None:
-                raise ValueError("missing swing evidence verification")
-            revalidate()
             # The open may have arrived since the order was priced.
-            if side == "buy" and (reason := swing_risk.purchase_breach(order, decision_date)):
+            opened = swing_orders.next_open(ledger, symbol, decision_date)
+            if side == "buy" and (reason := swing_risk.purchase_breach(order, opened)):
                 raise ValueError(reason)
+            revalidate()
             if _confirmed_decision_day(decision_date).isoformat() != decision_date or _halted():
                 raise ValueError("HALT or session change before dispatch")
             swing_orders.check_stop(ledger)

@@ -138,7 +138,7 @@ def _row(intent, fill: Execution) -> tuple:
 
 
 def reference_open(symbol: str, decision_date: str) -> Fraction | None:
-    """The independent next open, or None while it is missing. Read it once per receipt."""
+    """The independent next open, or None while it is missing."""
     day = pd.Timestamp(session(decision_date))
     try:
         opens = _opens(symbol)
@@ -201,8 +201,6 @@ def merge(db, intent, executions: tuple[Execution, ...], reference: Fraction | N
         chain.update({key: min(level, chain.get(key, level)) for key in listed})
 
     mark = "" if reference is None else str(reference)
-    if mark and any(row[6] not in ("", mark) for row in stored.values()):
-        raise Breach("reference price changed")
     rows = [(*row, mark or (stored[key][6] if key in stored else ""), str(chain.get(key, "")))
             for key, row in seen.items()]
     return rows, [row for row in rows if row != stored.get(row[0])]
@@ -213,12 +211,11 @@ def _worse(side: str, price: Fraction, reference: Fraction) -> bool:
     return (price - reference if side == "buy" else reference - price) > reference * MAX_SLIPPAGE
 
 
-def purchase_breach(order: PricedOrder, decision_date: str) -> str | None:
+def purchase_breach(order: PricedOrder, reference: Fraction | None) -> str | None:
     """The cost limit that this purchase is already certain to break, if any."""
     price = _number(order.price_usd)
     if _number(order.shares) * price > _number(order.notional_usd) * (1 + MAX_SLIPPAGE):
         return "The shares this buys cost more than 0.5% above the order."
-    reference = reference_open(order.symbol, decision_date)
     if reference is not None and _worse("buy", price, reference):
         return "The price is already more than 0.5% above the open."
     return None
@@ -238,6 +235,14 @@ def cost_breach(intent, rows, reference: Fraction | None) -> str | None:
     return ""
 
 
+def statement_time(snapshot: SwingAccount, decision: str) -> str:
+    """The time of a statement from the session that follows this decision."""
+    if not isinstance(snapshot.as_of, datetime) or not in_next_regular_session(
+            snapshot.as_of, date.fromisoformat(decision)):
+        raise ValueError("account statement is not from this trading session")
+    return snapshot.as_of.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
 def review(db: sqlite3.Connection, snapshot: SwingAccount, decision: str,
            record: Path, bars: Path = Path("data")) -> tuple[dict, Fraction]:
     """Infer which executions the account reflects, then measure performance.
@@ -245,10 +250,7 @@ def review(db: sqlite3.Connection, snapshot: SwingAccount, decision: str,
     Returns {client_order_id: (shares, highest cost)} for the purchases and sales still pending,
     and the exact cash before them: the lesser of the reported and the reconstructed amount.
     """
-    if not isinstance(snapshot.as_of, datetime) or not in_next_regular_session(
-            snapshot.as_of, date.fromisoformat(decision)):
-        raise ValueError("account statement is not from this trading session")
-    as_of = snapshot.as_of.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    as_of = statement_time(snapshot, decision)
     if not isinstance(snapshot.open_order_ids, frozenset) or snapshot.open_order_ids:
         raise ValueError("outstanding or unknown broker orders")
     shares = snapshot.position_shares
@@ -270,8 +272,10 @@ def review(db: sqlite3.Connection, snapshot: SwingAccount, decision: str,
             raise ValueError("paper record has no return for the session before the start")
         if snapshot.account.buying_power_usd < 0:
             raise ValueError("a ledger cannot start with negative cash")
-        if (_number(snapshot.account.buying_power_usd) + _number(snapshot.account.total_position_value_usd)
-                > MAX_DOLLARS or not all(writable(_number(q)) for q in shares.values())):
+        invested = max(_number(snapshot.account.total_position_value_usd),
+                       sum(map(_number, snapshot.account.position_values.values())))
+        if (_number(snapshot.account.buying_power_usd) + invested > MAX_DOLLARS
+                or not all(writable(_number(q)) for q in shares.values())):
             raise ValueError("a ledger cannot start with amounts that later statements may not write exactly")
         db.execute("INSERT INTO swing_start VALUES (?, ?, ?, ?, ?)",
                    (decision, record.name, snapshot.account.buying_power_usd, json.dumps(shares), as_of))
@@ -326,6 +330,7 @@ def review(db: sqlite3.Connection, snapshot: SwingAccount, decision: str,
     if last and decision < last:
         raise ValueError("swing performance history is ahead of this session")
     if start["day"] != decision:
+        db.commit()  # a comparison that fails must not undo what this statement proved
         _performance(db, start["day"], decision, record, bars, opening, fills)
     return pending, min(cash, reported)
 
@@ -336,6 +341,12 @@ def _performance(db, start, decision, record, bars, opening, fills):
     paper = read_returns(record)
     held = defaultdict(Fraction, opening)
     prices = {}
+    periods = [(prev, day, day.date().isoformat()) for prev, day in zip(days, days[1:])]
+    saved = dict(db.execute("SELECT day, net FROM swing_days").fetchall())
+    # Check this first. A missing price or day must not hide that the record was changed.
+    if any(key in saved and prev in paper and saved[key] != str(_number(paper.at[prev]))
+           for prev, _, key in periods):
+        raise Breach("previously measured paper return changed")
 
     def value(day):
         total = 0
@@ -350,10 +361,9 @@ def _performance(db, start, decision, record, bars, opening, fills):
         return total
 
     actual = benchmark = Fraction(1)
-    for prev, day in zip(days, days[1:]):
+    for prev, day, key in periods:
         if prev not in paper:
             raise ValueError("missing paper comparison day")
-        key = day.date().isoformat()
         deployed = value(prev)
         pnl = -deployed
         for symbol, qty, price, fee in fills[key]:
@@ -366,13 +376,10 @@ def _performance(db, start, decision, record, bars, opening, fills):
         net = _number(paper.at[prev])
         actual *= 1 + (pnl / deployed if deployed else 0)  # an idle day earns nothing, whatever the paper did
         benchmark *= 1 + net
-        row = (key, str(deployed), str(pnl), str(net))
-        saved = db.execute("SELECT * FROM swing_days WHERE day = ?", (key,)).fetchone()
         # The saved row stays as first measured. A corrected close counts from now on, on both days it
         # touches: keeping the old profit beside the new starting value would invent or hide a gain.
-        if saved and saved["net"] != row[3]:
-            raise Breach("previously measured paper return changed")
-        if not saved:
-            db.execute("INSERT INTO swing_days VALUES (?, ?, ?, ?)", row)
+        if key not in saved:
+            db.execute("INSERT INTO swing_days VALUES (?, ?, ?, ?)", (key, str(deployed), str(pnl), str(net)))
+            db.commit()  # nor may a missing later day undo this one
         if benchmark - actual > MAX_LAG:
             raise Breach("cumulative underperformance exceeded 1 percentage point")

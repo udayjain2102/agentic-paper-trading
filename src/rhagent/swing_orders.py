@@ -9,7 +9,7 @@ import os
 import sqlite3
 import stat
 import tempfile
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from fractions import Fraction
@@ -22,6 +22,7 @@ from .broker import BrokerIdentity, MockBroker, OrderSnapshot, PricedOrder, Swin
 from .evidence import parse_json, private_destination
 from .guardrails import Account, Order, RunState, finite_amount, positive_amount
 from .journal import Journal
+from .sessions import in_next_regular_session, latest_completed_session
 
 # What an approval means while no order has been observed.
 _APPROVAL_STATUS = {
@@ -187,15 +188,31 @@ def locked_ledger(path: Path, identity: BrokerIdentity) -> Iterator[Ledger]:
     new = not lock_path.exists()
     if new and any(file.exists() for file in (path, *sidecars)):
         raise ValueError("unbound swing ledger requires manual reconciliation")
-    flags = os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if new else 0)
-    with os.fdopen(os.open(lock_path, flags, 0o600), "r+") as lock:
+    unused = new
+
+    def discard(file, descriptor):
+        # The setup of a new ledger failed. Nothing was ever recorded in it, and left behind it would block
+        # every later run. Only its creator gets here, so no other run can be using these files.
+        if unused and os.path.samestat(os.fstat(descriptor), file.lstat()):
+            file.unlink()
+
+    with ExitStack() as cleanup:  # runs in reverse, so the lock is removed and released last
+        def opened(file):
+            flags = os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if new else 0)
+            descriptor = os.open(file, flags, 0o600)
+            cleanup.callback(os.close, descriptor)
+            if new:
+                cleanup.callback(discard, file, descriptor)
+            return descriptor
+
+        lock = opened(lock_path)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError("another swing reconciliation or submission is running") from exc
         if new:
-            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        files = {lock_path: os.fstat(lock.fileno()), path: path.stat()}
+            opened(path)
+        files = {lock_path: os.fstat(lock), path: path.stat()}
         with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True,
                                      factory=Ledger)) as ledger:
             ledger.files = files
@@ -205,7 +222,9 @@ def locked_ledger(path: Path, identity: BrokerIdentity) -> Iterator[Ledger]:
             if new:
                 binding = uuid4().hex
                 ledger.executescript("""
-                    CREATE TABLE swing_owner (owner TEXT PRIMARY KEY, binding TEXT NOT NULL, halt TEXT);
+                    CREATE TABLE swing_owner (
+                        owner TEXT PRIMARY KEY, binding TEXT NOT NULL, halt TEXT, loss_day TEXT
+                    );
                     CREATE TABLE swing_orders (
                         client_order_id TEXT PRIMARY KEY, decision_date TEXT NOT NULL,
                         symbol TEXT NOT NULL, side TEXT NOT NULL,
@@ -230,21 +249,26 @@ def locked_ledger(path: Path, identity: BrokerIdentity) -> Iterator[Ledger]:
                         session TEXT NOT NULL, quantity TEXT NOT NULL, price TEXT NOT NULL,
                         fee TEXT NOT NULL, reference TEXT NOT NULL, complete_at TEXT NOT NULL
                     );
+                    CREATE TABLE swing_lows (decision_date TEXT PRIMARY KEY, realized REAL NOT NULL);
+                    CREATE TABLE swing_opens (
+                        symbol TEXT, decision_date TEXT, open TEXT NOT NULL, PRIMARY KEY(symbol, decision_date)
+                    );
                     CREATE TABLE swing_days (day TEXT PRIMARY KEY, deployed TEXT, pnl TEXT, net TEXT);
-                    PRAGMA user_version = 5;
+                    PRAGMA user_version = 6;
                 """)
                 with ledger:
-                    ledger.execute("INSERT INTO swing_owner VALUES (?, ?, NULL)", (owner, binding))
-                lock.write(binding)
-                lock.flush()
-                os.fsync(lock.fileno())
+                    ledger.execute("INSERT INTO swing_owner VALUES (?, ?, NULL, NULL)", (owner, binding))
+                if os.write(lock, binding.encode()) != len(binding):
+                    raise OSError("cannot write the swing ledger lock")
+                os.fsync(lock)
             else:
-                if ledger.execute("PRAGMA user_version").fetchone()[0] != 5:
+                if ledger.execute("PRAGMA user_version").fetchone()[0] != 6:
                     raise ValueError("unrecognized or missing swing ledger")
-                binding = lock.read()
+                binding = os.read(lock, 100).decode()
                 row = ledger.execute("SELECT owner, binding FROM swing_owner").fetchone()
                 if not binding or not row or tuple(row) != (owner, binding):
                     raise ValueError("swing ledger lock or account identity mismatch")
+            unused = False
             yield ledger
 
 
@@ -322,6 +346,68 @@ def check_stop(ledger: Ledger) -> None:
         raise ValueError(f"Persistent swing stop: {reason}")
 
 
+def _twice(step: Callable):
+    """A storage error can pass, so try once more: a later run may not see this evidence again."""
+    try:
+        return step()
+    except Exception:
+        return step()
+
+
+def lowest_pnl(ledger: Ledger, snapshot: SwingAccount) -> float:
+    """The lowest realized P&L that any statement showed in this statement's own session.
+
+    Which run read it does not matter: a delayed one may have an older date and older limits.
+    """
+    realized, day = float(snapshot.account.realized_pnl_today_usd), latest_completed_session(snapshot.as_of)
+    if not in_next_regular_session(snapshot.as_of, day):
+        return realized
+
+    def keep():
+        verify_identity(ledger, snapshot.identity)
+        with ledger:
+            ledger.execute("""INSERT INTO swing_lows VALUES (?, ?)
+                ON CONFLICT(decision_date) DO UPDATE SET realized = min(realized, excluded.realized)""",
+                           (day.isoformat(), realized))
+        return ledger.execute("SELECT realized FROM swing_lows WHERE decision_date = ?",
+                              (day.isoformat(),)).fetchone()[0]
+    return _twice(keep)
+
+
+def stop_session(ledger: Ledger, identity: BrokerIdentity, decision_date: str, reason: str) -> None:
+    """End the session that follows this decision. Unlike a halt, it does not outlast the day."""
+    def store():
+        verify_identity(ledger, identity)
+        with ledger:  # a delayed run for an earlier day must not replace a newer stop
+            if ledger.execute("UPDATE swing_owner SET loss_day = ? WHERE loss_day IS NULL OR loss_day < ?",
+                              (decision_date, decision_date)).rowcount:
+                record(ledger, "swing_session_stopped", decision_date=decision_date, reason=reason)
+    _twice(store)
+
+
+def check_session(ledger: Ledger, decision_date: str) -> None:
+    stopped = ledger.execute("SELECT loss_day FROM swing_owner").fetchone()[0]
+    if stopped is not None and decision_date <= stopped:
+        raise ValueError(f"the daily loss limit was already hit in the session after {stopped}")
+
+
+def next_open(ledger: Ledger, symbol: str, decision_date: str) -> Fraction | None:
+    """The independent next open, or None while it is missing. The first one read counts for good."""
+    read = swing_risk.reference_open(symbol, decision_date)
+
+    def keep():
+        saved = ledger.execute("SELECT open FROM swing_opens WHERE symbol = ? AND decision_date = ?",
+                               (symbol, decision_date)).fetchone()
+        first = Fraction(saved[0]) if saved else read
+        with ledger:
+            if saved is None and read is not None:
+                ledger.execute("INSERT INTO swing_opens VALUES (?, ?, ?)", (symbol, decision_date, str(read)))
+            elif read not in (None, first):
+                _halt(ledger, "reference price changed")
+        return first
+    return _twice(keep)
+
+
 def budget(ledger: Ledger, snapshot: SwingAccount, decision_date: str, eval_dir: Path,
            quote: Callable[[str], float], *, exclude: str = "", bars: Path = Path("data")) -> Budget:
     """Retain pending fills across dates. Count submissions per decision session."""
@@ -334,12 +420,16 @@ def budget(ledger: Ledger, snapshot: SwingAccount, decision_date: str, eval_dir:
         raise ValueError("outstanding swing order requires reconciliation")
     if ledger.execute("SELECT 1 FROM swing_fills WHERE reference = ''").fetchone():
         raise ValueError("an execution is still waiting for its next open")
-    with ledger:
-        try:
-            pending, cash = swing_risk.review(ledger, snapshot, decision_date, eval_dir, bars)
-        except swing_risk.Breach as exc:
-            _halt(ledger, str(exc))
+
+    def review():
+        with ledger:
+            try:
+                return swing_risk.review(ledger, snapshot, decision_date, eval_dir, bars)
+            except swing_risk.Breach as exc:
+                _halt(ledger, str(exc))
+    reviewed = _twice(review)
     check_stop(ledger)
+    pending, cash = reviewed
     values = {symbol: Fraction(str(value)) for symbol, value in account.position_values.items()}
     exposure = max(Fraction(str(account.total_position_value_usd)), sum(values.values(), Fraction(0)))
     state = RunState()
@@ -405,6 +495,7 @@ def reserve(ledger: Ledger, decision_date: str, order: Order, new_position: bool
 
 def observe(ledger: Ledger, intent: Intent, snapshot: OrderSnapshot) -> Intent:
     """Accept a validated cumulative receipt without forgetting verified fills."""
+    reference = next_open(ledger, intent.symbol, intent.decision_date)  # whatever the receipt turns out to prove
     approval_id = getattr(snapshot, "approval_id", None)
     approval_status = getattr(snapshot, "approval_status", None)
     raw_status = getattr(snapshot, "status", None)
@@ -432,7 +523,7 @@ def observe(ledger: Ledger, intent: Intent, snapshot: OrderSnapshot) -> Intent:
                and (broker_ok or broker_id is None) and (approval_ok or approval_id is None)
                and (swing_risk.sized(intent.requested_quantity, intent.requested_notional_usd, size, rate)
                     if broker_id is not None
-                    else size is None and rate is None and not executions and sound and amount == 0)
+                    else size is None and rate is None and not executions and (amount == 0 or not sound))
                and intent.order_quantity in (None, size)
                and intent.conversion_price_usd in (None, rate)
                and intent.broker_order_id in (None, broker_id)
@@ -469,7 +560,6 @@ def observe(ledger: Ledger, intent: Intent, snapshot: OrderSnapshot) -> Intent:
             limit = amount
         elif limit is None:
             limit = requested
-        reference = swing_risk.reference_open(intent.symbol, intent.decision_date)
         # These are real trades even if the fill or state beside them is older or unusable.
         rows, changed = swing_risk.merge(ledger, intent, executions, reference,
                                          amount=amount if sound else None, limit=limit)
@@ -494,7 +584,7 @@ def observe(ledger: Ledger, intent: Intent, snapshot: OrderSnapshot) -> Intent:
         if most > minimum:
             disputed = most
         updated = replace(intent, disputed_quantity=disputed)
-        if not terminal:
+        if final is None:  # a known final state, even an unaccepted one, already came with its own IDs
             updated = replace(
                 updated, broker_order_id=intent.broker_order_id or (broker_id if broker_ok else None),
                 approval_id=intent.approval_id or (
@@ -596,13 +686,17 @@ def _receipt(ledger: Ledger, broker: SwingBroker, journal: Journal, intent: Inte
                 updated = _take(ledger, updated, snapshot)
     except Exception as exc:
         # Never reinterpret a failed lookup, conflicting ID or lost response as zero fill.
-        with ledger:
-            if isinstance(exc, Unprocessed):
-                intent = replace(intent, unreadable=True)
-                ledger.execute("UPDATE swing_orders SET unreadable = 1 WHERE client_order_id = ?",
-                               (intent.client_order_id,))
-            record(ledger, "swing_order_unresolved", **asdict(intent),
-                   reason=type(exc).__name__, **_observed_fields(snapshot))
+        lost, reason = isinstance(exc, Unprocessed), type(exc).__name__
+        intent = replace(intent, unreadable=intent.unreadable or lost)
+
+        def block():
+            with ledger:
+                if lost:
+                    ledger.execute("UPDATE swing_orders SET unreadable = 1 WHERE client_order_id = ?",
+                                   (intent.client_order_id,))
+                record(ledger, "swing_order_unresolved", **asdict(intent),
+                       reason=reason, **_observed_fields(snapshot))
+        _twice(block)
         updated = replace(intent, status="unknown")
     flush(ledger, journal)
     return updated
@@ -637,10 +731,12 @@ def submit(ledger: Ledger, broker: SwingBroker, journal: Journal,
     except Exception:
         # Only this synchronous pre-dispatch failure proves no broker call occurred.
         # A process crash, including one just before the call, stays unknown.
-        with ledger:
-            ledger.execute("DELETE FROM swing_orders WHERE client_order_id = ? AND status = 'unknown'",
-                           (intent.client_order_id,))
-            record(ledger, "swing_order_not_sent", **asdict(replace(intent, status="not_sent")))
+        def drop():
+            with ledger:
+                if ledger.execute("DELETE FROM swing_orders WHERE client_order_id = ? AND status = 'unknown'",
+                                  (intent.client_order_id,)).rowcount:
+                    record(ledger, "swing_order_not_sent", **asdict(replace(intent, status="not_sent")))
+        _twice(drop)  # no broker could ever answer for an order that stays here unsent
         raise
     return _receipt(ledger, broker, journal, intent,
                     lambda: broker.submit_order(order, intent.client_order_id))
