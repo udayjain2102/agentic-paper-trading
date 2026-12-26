@@ -64,10 +64,6 @@ def _invoke(repo: Path, state: Path, module: str, *args: str,
            if k not in {"GH_TOKEN", "GITHUB_TOKEN", "NVIDIA_API_KEY", "ROBINHOOD_MCP_TOKEN",
                         "ROBINHOOD_MCP_URL", "VERCEL_TOKEN"}}
     env.update(PYTHONPATH=str(repo / "src"), PYTHON_DOTENV_DISABLED="1", LIVE="false")
-    if module == "refresh":
-        for key in ("ROBINHOOD_MCP_TOKEN", "ROBINHOOD_MCP_URL"):
-            if key in os.environ:
-                env[key] = os.environ[key]
     if "--engine" in args:
         env["NVIDIA_API_KEY"] = os.environ["NVIDIA_API_KEY"]
     print(f"== {module} {' '.join(args)} ==", flush=True)
@@ -89,7 +85,8 @@ def _tick(repo: Path, state: Path, days: int) -> tuple[dict, dict, bool]:
     today = datetime.now(timezone.utc).date().isoformat()
     while True:
         receipt.unlink(missing_ok=True)
-        ok = _invoke(repo, state, "refresh", "--fetch", "--cache-dir", "data",
+        # One price source for the whole record, whatever credentials exist.
+        ok = _invoke(repo, state, "refresh", "--fetch", "--source", "yahoo", "--cache-dir", "data",
                      "--days", str(days), "--coverage-out", str(receipt),
                      timeout=deadline - time.monotonic())
         if ok or time.monotonic() + wait >= deadline:

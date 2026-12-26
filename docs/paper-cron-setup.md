@@ -22,8 +22,9 @@ branch is missing, stop and restore the verified history from backup.
 The jobs run from `main` with repository contents write access and Actions
 read access. They install Python 3.12.13 with `requirements.txt` and
 `constraints-paper.txt`, run the offline tests and use the GitHub CLI for
-scheduled-run history. The refresh supports Yahoo prices or configured
-Robinhood MCP reads. `NVIDIA_API_KEY` enables both agent ticks. A missing
+scheduled-run history. `constraints-paper.txt` pins every package they install.
+Prices always come from Yahoo, even if Robinhood credentials exist.
+`NVIDIA_API_KEY` enables both agent ticks. A missing
 model key skips those ticks and blocks their due assessments. Only the
 deployment step needs `VERCEL_TOKEN`. Without it deployment is skipped.
 
@@ -103,6 +104,15 @@ The command checks the February outcome and change history and rejects
 contradictory successful ticks. The owner still verifies what the change
 actually stopped. This records March as **unavailable**. A missing day alone
 cannot prove a stop. An existing March result cannot be overwritten.
+
+If the rule's February result is **blocked**, the
+[README](../README.md#the-bar-written-down-2026-09-03) treats it like a fail. The
+owner removes the daily `schedule` on main **before March 2**. Any scheduled run
+on or after that date would still publish a March report. Do not run
+**confirm-collection-ended**: it needs a reported result for the rule and refuses
+a blocked one. With no scheduled run, March stays pending in the reports. Write
+in the README that it is unavailable, and why. Never add or edit files under
+`checkpoints/` by hand.
 
 If all required records continue, the first scheduled run on or after
 March 2, 2027 compares context to both controls on their shared days.

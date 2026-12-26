@@ -42,8 +42,6 @@ jobs:
 
       - name: Refresh, tick and persist paper state
         env:
-          ROBINHOOD_MCP_URL: ${{ secrets.ROBINHOOD_MCP_URL }}
-          ROBINHOOD_MCP_TOKEN: ${{ secrets.ROBINHOOD_MCP_TOKEN }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: bash scripts/paper_cron.sh
 

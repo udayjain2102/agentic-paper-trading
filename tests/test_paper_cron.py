@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -64,6 +65,8 @@ assert os.getenv("LIVE") != "true"
 '''
     (modules / "refresh.py").write_text(common + '''
 assert "NVIDIA_API_KEY" not in os.environ
+assert "ROBINHOOD_MCP_TOKEN" not in os.environ
+assert sys.argv[sys.argv.index("--source") + 1] == "yahoo"
 assert "2027-02-01" in Path("data/AAA.csv").read_text()
 p = Path(sys.argv[sys.argv.index("--coverage-out") + 1])
 assert not p.exists(), "receipt left by an earlier attempt"
@@ -116,7 +119,7 @@ if os.getenv("FAIL_PAPER"):
 
 @pytest.mark.parametrize("env,expected_exit,ticks,calls", [
     ({}, 0, "ok skipped skipped", 4),
-    ({"NVIDIA_API_KEY": "fake"}, 0, "ok ok ok", 6),
+    ({"NVIDIA_API_KEY": "fake", "ROBINHOOD_MCP_TOKEN": "fake"}, 0, "ok ok ok", 6),
     ({"NVIDIA_API_KEY": "fake", "FAIL_AGENT": "1"}, 1, "ok failed ok", 6),
     ({"NVIDIA_API_KEY": "fake", "FAIL_PAPER": "1"}, 1, "ok ok ok", 6),
     # Yahoo can publish a settled session late. Wait for it within the budget.
@@ -168,6 +171,15 @@ def test_cron_never_pushes_half_a_forward_update(job, interrupt):
         ["journal/forward/agent/decisions.jsonl", "journal/forward/agent/run.json"]
         if interrupt == "valid" else [])
     assert "paper_run" in log.read_text()
+
+
+def test_every_requirement_is_pinned_for_the_daily_run():
+    # An overnight release must not be able to fail the run a verdict needs.
+    pins = {line.split("==")[0].lower() for line in (ROOT / "constraints-paper.txt").read_text().splitlines()
+            if "==" in line}
+    needed = {re.split(r"[<>=]", line)[0].lower() for line in (ROOT / "requirements.txt").read_text().splitlines()
+              if line and not line.startswith("#")}
+    assert needed and needed <= pins
 
 
 def test_one_daily_schedule_and_a_serialized_manual_recovery():
