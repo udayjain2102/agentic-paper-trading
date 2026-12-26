@@ -505,6 +505,14 @@ def observe(ledger: Ledger, intent: Intent, snapshot: OrderSnapshot) -> Intent:
     amount = swing_risk.exact_float(getattr(snapshot, "filled_quantity", None))
     sound = finite_amount(amount)
     executions = getattr(snapshot, "executions", None)
+    # Without a readable sign of an order or a trade, only an approval is left. Its outcome counts,
+    # but whatever could not be read beside it keeps the receipt from settling the order.
+    alone = not (isinstance(broker_id, str) and broker_id.strip()
+                 or isinstance(raw_status, str) and raw_status in _ORDER_STATUS
+                 or any(map(positive_amount, (size, rate, amount))) or swing_risk.claimed(intent, executions))
+    garbled = alone and any(detail is not None for detail in (broker_id, raw_status, size, rate))
+    if alone:
+        broker_id = raw_status = size = rate = None
     confirmed = intent.filled_quantity or 0
     minimum = max(confirmed, intent.disputed_quantity)
     terminal = intent.status in _TERMINAL
@@ -523,7 +531,7 @@ def observe(ledger: Ledger, intent: Intent, snapshot: OrderSnapshot) -> Intent:
                and (broker_ok or broker_id is None) and (approval_ok or approval_id is None)
                and (swing_risk.sized(intent.requested_quantity, intent.requested_notional_usd, size, rate)
                     if broker_id is not None
-                    else size is None and rate is None and not executions and (amount == 0 or not sound))
+                    else alone)
                and intent.order_quantity in (None, size)
                and intent.conversion_price_usd in (None, rate)
                and intent.broker_order_id in (None, broker_id)
@@ -564,7 +572,7 @@ def observe(ledger: Ledger, intent: Intent, snapshot: OrderSnapshot) -> Intent:
         rows, changed = swing_risk.merge(ledger, intent, executions, reference,
                                          amount=amount if sound else None, limit=limit)
         breach = swing_risk.cost_breach(intent, rows, reference)
-        accepted = (coherent and gap == 0 and amount >= confirmed and final in (None, status))
+        accepted = (coherent and not garbled and gap == 0 and amount >= confirmed and final in (None, status))
     disputed = intent.disputed_quantity
     if accepted:
         # A larger disputed amount outlives the state it cannot be reconciled with.

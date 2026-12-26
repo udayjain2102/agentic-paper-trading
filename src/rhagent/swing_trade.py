@@ -264,7 +264,8 @@ def _priced(broker: MockBroker, order: Order, decision_date: str) -> PricedOrder
             or not swing_risk.sized(order.quantity, order.notional_usd, priced.shares,
                                     priced.price_usd if dollar_order else None)):
         raise ValueError("the simulated price does not belong to this order")
-    if Fraction(str(priced.shares)) * Fraction(str(priced.price_usd)) > 10**15:
+    worth = Fraction(str(priced.shares)) * Fraction(str(priced.price_usd))
+    if max(worth, Fraction(str(order.notional_usd)) if dollar_order else 0) > 10**15:
         raise ValueError("the order is worth more than any statement could show")
     swing_risk.exact_float(priced.price_usd)  # the receipt will repeat it
     return priced

@@ -749,6 +749,20 @@ def test_a_sale_whose_proceeds_no_statement_could_write_is_refused(run, price, s
     assert bool(broker.placed) == sent
 
 
+@pytest.mark.parametrize("side,dollars,quantity,price,fine", [
+    ("buy", 1e15, None, 1e7, True), ("buy", 1e15 + .125, None, 1e7, False),  # Codex's case: rounds to $1e15 of shares
+    ("buy", 1e15, None, 7e6, False),  # the rounded shares are worth more than the order
+    ("sell", 1e15 + 1, 1.0, 100.0, True)])  # an old mark is no price
+def test_no_purchase_may_ask_for_more_than_a_statement_can_show(side, dollars, quantity, price, fine):
+    order, broker = swing_trade.Order("AAA", side, dollars, quantity), MockBroker(quotes={"AAA": price})
+    broker.fill_session = swing_risk.session("2026-12-09")
+    if fine:
+        assert swing_trade._priced(broker, order, "2026-12-09").price_usd == price
+    else:
+        with pytest.raises(ValueError, match="worth more"):
+            swing_trade._priced(broker, order, "2026-12-09")
+
+
 @pytest.mark.parametrize("stop", ["loss", "lag", "paper"])
 @pytest.mark.parametrize("call", range(16))
 def test_one_failed_ledger_call_cannot_lose_a_stop(run, monkeypatch, stop, call):

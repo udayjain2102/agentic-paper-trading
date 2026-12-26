@@ -3317,7 +3317,11 @@ def test_an_approval_that_claims_shares_is_not_trusted(tmp_path, monkeypatch):
         intent = swing_orders.reserve(ledger, "2026-12-09", Order("AAA", "buy", 250.0), True)
         declined = _receipt_snapshot(intent, identity, broker=None, status=None, filled=0.0,
                                      approval_id="A", approval_status="declined")
-        assert _feed(ledger, journal, intent, replace(declined, order_quantity=2.5)).status == "unknown"
+        for sign in ({"order_quantity": 2.5}, {"conversion_price_usd": 100.0}, {"status": "new"},
+                     {"broker_order_id": " B"}, {"broker_order_id": "B\n"}):
+            assert _feed(ledger, journal, intent, replace(declined, **sign)).status == "unknown"
+            row = _intent(ledger, intent.client_order_id)
+            assert (row.approval_status, row.order_quantity, row.conversion_price_usd) == (None,) * 3, sign
         assert _feed(ledger, journal, _intent(ledger, intent.client_order_id), declined).status == "declined"
 
 
@@ -3337,6 +3341,53 @@ def test_an_incomplete_decline_is_as_final_as_a_complete_one(tmp_path, monkeypat
             assert _feed(ledger, journal, _intent(ledger, key), receipt).status == "unknown"
         assert _intent(ledger, key).broker_order_id is None
         assert _feed(ledger, journal, _intent(ledger, key), ended).status == outcome
+
+
+_ENTRY = Execution("e", "2026-12-10", 2.5, 100.0)
+_JUNK = [True, "unavailable", "", object(), {}, float("nan"), float("inf"), -1.0]
+_GARBLED = [(field, junk) for field in ("executions", "filled_quantity", "order_quantity", "conversion_price_usd",
+                                        "status", "broker_order_id") for junk in _JUNK
+            if (field, junk) != ("broker_order_id", "unavailable")]  # that is a readable ID
+_GARBLED += [("executions", junk) for junk in (None, [], (None,), (replace(_ENTRY, quantity=float("nan")),))]
+
+
+@pytest.mark.parametrize("outcome", ["declined", "expired"])
+def test_a_decline_that_lists_a_trade_is_not_remembered(tmp_path, monkeypatch, outcome):
+    identity, path, journal = _evidence_ledger(tmp_path, monkeypatch)
+    for number, sign in enumerate(({"filled_quantity": 2.5}, {"executions": (_ENTRY,)}, {"executions": [None, _ENTRY]})):
+        with swing_orders.locked_ledger(path.with_name(f"{number}.sqlite3"), identity) as ledger:
+            key = swing_orders.reserve(ledger, "2026-12-09", Order("AAA", "buy", 250.0), True).client_order_id
+            ended = _receipt_snapshot(_intent(ledger, key), identity, broker=None, status=None, filled=0.0,
+                                      approval_id="A", approval_status=outcome)
+            _feed(ledger, journal, _intent(ledger, key), replace(ended, **sign))
+            row = _intent(ledger, key)
+            assert (row.approval_status, row.disputed_quantity) == (None, 2.5), sign
+
+
+@pytest.mark.parametrize("outcome", ["declined", "expired"])
+def test_no_unreadable_detail_erases_or_settles_a_decline(tmp_path, monkeypatch, outcome):
+    """Codex's sequence for every detail: an approved order that filled must not replace the decline."""
+    identity, path, journal = _evidence_ledger(tmp_path, monkeypatch)
+    for number, (field, junk) in enumerate(_GARBLED):
+        with swing_orders.locked_ledger(path.with_name(f"{number}.sqlite3"), identity) as ledger:
+            key = swing_orders.reserve(ledger, "2026-12-09", Order("AAA", "buy", 250.0), True).client_order_id
+            ended = _receipt_snapshot(_intent(ledger, key), identity, broker=None, status=None, filled=0.0,
+                                      approval_id="A", approval_status=outcome)
+            filled = _receipt_snapshot(_intent(ledger, key), identity, broker="B", status="filled", filled=250.0,
+                                       approval_id="A", approval_status="approved", executions=(_ENTRY,))
+            garbled = replace(ended, **{field: junk})
+            assert _feed(ledger, journal, _intent(ledger, key), garbled).status == "unknown", (field, junk)
+            late = replace(filled, status="new", filled_quantity=0.0, executions=())
+            assert _feed(ledger, journal, _intent(ledger, key), late).status == "unknown"
+            row = _intent(ledger, key)
+            assert (row.approval_status, row.broker_order_id, row.order_quantity) == (outcome, None, None)
+            assert _feed(ledger, journal, row, ended).status == outcome, (field, junk)
+            assert _halt(ledger) is None
+        with swing_orders.locked_ledger(path.with_name(f"{number}-filled.sqlite3"), identity) as ledger:
+            key = swing_orders.reserve(ledger, "2026-12-09", Order("AAA", "buy", 250.0), True).client_order_id
+            for receipt in (garbled, filled):
+                seen = _feed(ledger, journal, _intent(ledger, key), replace(receipt, client_order_id=key))
+                assert seen.status == "unknown", (field, junk)
 
 
 def test_a_proven_overspend_halts_before_the_open_is_known(tmp_path, monkeypatch):

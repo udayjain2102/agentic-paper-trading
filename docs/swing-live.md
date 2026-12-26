@@ -76,10 +76,14 @@ identically, and a known order or approval never disappears. The first trusted
 broker order fixes for good whether there was an approval, so one that first
 appears later blocks the run while it is reported, but it is not remembered.
 The same holds for a broker order that first appears after the approval was
-declined or expired, even if the quantity or the execution list of that outcome
-could not be read yet. Approval-only orders have no broker order ID yet; direct
-orders may have no approval evidence at all. Approval disappearance is not
-proof of decline, and approval success is not permission to submit again.
+declined or expired, even if other details of that receipt were missing or
+unreadable. Such a receipt is remembered, but only one without unreadable
+details settles the order. If the receipt shows an order ID, a known order
+state, a positive amount or a well-formed execution, but no complete order
+evidence, the outcome of its approval is not remembered. Approval-only orders
+have no broker order ID yet; direct orders may have no approval evidence at
+all. Approval disappearance is not proof of decline, and approval success is
+not permission to submit again.
 
 The version 6 ledger stores the normalized lifecycle state, the ordered and
 cumulative filled shares, their executed dollars, the pinned identifiers, the
@@ -169,9 +173,10 @@ trusted receipt that shows them, including while a larger amount is disputed,
 some execution details are missing, the list is ahead of the reported fill, the
 fill itself is unusable or the next open is unavailable. A disputed quantity
 stays on the order, and blocks the run, until a trusted receipt explains at
-least that much. A final state is only remembered from a receipt with a valid
-list of executions, which may be empty or incomplete. A receipt whose list is
-absent or malformed proves no final state.
+least that much. The final state of a broker order is only remembered from a
+receipt with a valid list of executions, which may be empty or incomplete. A
+receipt whose list is absent or malformed proves no final state of a broker
+order. The outcome of an approval needs no such list.
 
 Fills only accumulate, so all trusted receipts of one order must fit a single
 history, apart from the exceptions below. If receipts with the same identity,
@@ -255,26 +260,27 @@ the broker converts a buy once, at a reported price, into shares cut or rounded
 at the sixth decimal. It reads that price before the final checks and fills at
 it, so nothing is read between those checks and the order. An order without a
 quote, or one too small to buy any shares, is rejected before anything is
-stored. So is an order worth more than $1 quadrillion, a purchase whose rounded
-shares would cost more than 0.5% above the order, and one whose price or shares
-do not belong to the order that was checked. The other orders continue and a
-rerun can try it again. That conversion is only simulated: the ledger does not
-store it or compare it with the receipt. A receipt for a broker order must
-report its own quantity, and for a purchase its own conversion price. The two
-must fit the order's dollars. Because the real rounding is unknown, any
-quantity that differs by strictly less than one millionth of a share is
-accepted. The first receipt with a recognized state pins both, even if the
-price is not the one read before dispatch, and a missing, inconsistent or
-changed conversion then blocks the run. An order is complete when its filled
-shares equal its ordered shares. Shares are added as exact decimals, so nothing
-is rounded away. A statement writes each holding as a float, so a ledger only
-opens with holdings of up to a billion shares in whole millionths, and with at
-most a trillion dollars in cash and positions. A purchase that would leave any
-other holding is rejected before it is sent. Within those limits a statement
-can write every holding that a fill in whole millionths leaves. A real broker
-that filled in finer parts could leave one that no statement writes exactly,
-and that would block the ledger. The real broker's rounding, and whether it
-reports either number, are unverified.
+stored. So is an order worth more than $1 quadrillion, by the dollars of a
+purchase or by its converted shares, a purchase whose rounded shares would cost
+more than 0.5% above the order, and one whose price or shares do not belong to
+the order that was checked. The other orders continue and a rerun can try it
+again. That conversion is only simulated: the ledger does not store it or
+compare it with the receipt. A receipt for a broker order must report its own
+quantity, and for a purchase its own conversion price. The two must fit the
+order's dollars. Because the real rounding is unknown, any quantity that
+differs by strictly less than one millionth of a share is accepted. The first
+receipt with a recognized state pins both, even if the price is not the one
+read before dispatch, and a missing, inconsistent or changed conversion then
+blocks the run. An order is complete when its filled shares equal its ordered
+shares. Shares are added as exact decimals, so nothing is rounded away. A
+statement writes each holding as a float, so a ledger only opens with holdings
+of up to a billion shares in whole millionths, and with at most a trillion
+dollars in cash and positions. A purchase that would leave any other holding is
+rejected before it is sent. Within those limits a statement can write every
+holding that a fill in whole millionths leaves. A real broker that filled in
+finer parts could leave one that no statement writes exactly, and that would
+block the ledger. The real broker's rounding, and whether it reports either
+number, are unverified.
 
 Dollars come from the executions. A purchase can therefore cost slightly more
 or less than its order. Its cost with fees may exceed the order by at most
