@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from typing import Dict, List, Protocol
+from datetime import datetime
+from typing import Callable, Dict, List, Protocol
 from uuid import uuid4
 
 from .guardrails import Account, Order, positive_amount
@@ -41,13 +42,15 @@ class BrokerIdentity:
 
 @dataclass(frozen=True)
 class SwingAccount:
-    """Only terminal orders fully reflected in this snapshot may be marked booked."""
+    """Account evidence. The ledger infers reflected executions; nothing is attested."""
 
     identity: BrokerIdentity
     account: Account
-    booked_order_ids: frozenset[str]
     open_order_ids: frozenset[str]
     position_shares: dict[str, float]
+    available_shares: dict[str, float]
+    # When the broker's shares, cash and realized P&L were as described.
+    as_of: datetime | None
 
 
 @dataclass(frozen=True)
@@ -63,17 +66,38 @@ class Execution:
 
 @dataclass(frozen=True)
 class OrderSnapshot:
-    """Broker-confirmed order status and total executed notional to date."""
+    """Combined order evidence: raw simulated state plus approval details.
+
+    ``status`` is the broker's own spelling (``None`` when no order was
+    observed). A dollar order becomes ``order_quantity`` shares at
+    ``conversion_price_usd``; a share order has neither dollars nor a conversion.
+    ``approval_id``/``approval_status`` describe the separate
+    approval request. This is a mock-only logical lookup, not a claim about
+    Robinhood lookup capabilities.
+    """
 
     client_order_id: str
-    broker_order_id: str
-    status: str
-    filled_notional_usd: float
+    broker_order_id: str | None
+    status: str | None
+    filled_quantity: float
     identity: BrokerIdentity
     symbol: str
     side: str
-    requested_notional_usd: float
+    requested_notional_usd: float | None
+    order_quantity: float | None
+    conversion_price_usd: float | None
     executions: tuple[Execution, ...]
+    approval_id: str | None = None
+    approval_status: str | None = None
+
+
+@dataclass(frozen=True)
+class PricedOrder(Order):
+    """An order with everything its simulated fill needs, read before the final checks."""
+
+    shares: float = 0.0
+    price_usd: float = 0.0
+    session: str = ""
 
 
 class SwingBroker(Protocol):
@@ -100,6 +124,7 @@ class MockBroker:
         quotes: Dict[str, float] | None = None,
         account_id: str = "simulation",
         fill_session: str | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._buying_power = buying_power_usd
         self._deployed = total_position_value_usd
@@ -109,8 +134,10 @@ class MockBroker:
         self.placed: List[Order] = []
         self._orders: dict[str, OrderSnapshot] = {}
         self.account_id = account_id
-        self.fill_session = fill_session
-        self.booked_order_ids: set[str] = set()
+        self.fill_session = fill_session  # the simulated day in which orders fill
+        # Dates each account statement. A clock of the mock's own would start over with the process,
+        # and the ledger refuses a statement older than the last. So the caller supplies one that advances.
+        self.clock = clock
         self.open_order_ids: set[str] = set()
 
     def get_swing_identity(self) -> BrokerIdentity:
@@ -118,16 +145,18 @@ class MockBroker:
 
     def get_swing_account(self) -> SwingAccount:
         # A fill does not mutate this mock's account. Tests must explicitly
-        # update the snapshot and attest which orders are reflected in it.
+        # update the snapshot; the ledger infers which executions it reflects.
         account = self.get_account()
         shares = {}
         for symbol, value in account.position_values.items():
             quote = self.get_quote(symbol)
             if not positive_amount(quote) or not positive_amount(value):
                 raise ValueError("missing simulated position mark")
-            shares[symbol] = value / quote
-        return SwingAccount(self.get_swing_identity(), account, frozenset(self.booked_order_ids),
-                            frozenset(self.open_order_ids), shares)
+            shares[symbol] = round(value / quote, 6)
+            if abs(shares[symbol] * quote - value) > 4 * math.ulp(value):  # float noise only
+                raise ValueError("simulated holding needs more than six decimals")
+        return SwingAccount(self.get_swing_identity(), account,
+                            frozenset(self.open_order_ids), shares, dict(shares), self.clock and self.clock())
 
     def get_account(self) -> Account:
         return Account(
@@ -141,19 +170,26 @@ class MockBroker:
     def get_quote(self, symbol: str) -> float:
         return self._quotes.get(symbol, 0.0)
 
-    def submit_order(self, order: Order, client_order_id: str) -> OrderSnapshot:
+    def price(self, order: Order) -> PricedOrder:
+        """Read the one price an order converts and fills at, or raise if it could never fill."""
+        price, shares = self.get_quote(order.symbol), order.quantity
+        if shares is None:
+            # Assumption: six decimals at the last price. The real rounding is unverified.
+            shares = round(order.notional_usd / price, 6) if positive_amount(price) else 0
+        if not positive_amount(price) or not positive_amount(shares) or not self.fill_session:
+            raise ValueError(f"no simulated price, shares or session for {order.symbol}")
+        return PricedOrder(**vars(order), shares=shares, price_usd=price, session=self.fill_session)
+
+    def submit_order(self, order: PricedOrder, client_order_id: str) -> OrderSnapshot:
         existing = self.lookup_order(client_order_id)
         if existing is not None:
             return existing
-        fill = self.place_order(order)
-        price = self.get_quote(order.symbol)
-        executions = ()
-        if self.fill_session and positive_amount(price) and positive_amount(fill.notional_usd):
-            executions = (Execution(fill.broker_order_id, self.fill_session,
-                                    fill.notional_usd / price, price),)
+        fill, dollars = self.place_order(order), order.quantity is None
         snapshot = OrderSnapshot(
-            client_order_id, fill.broker_order_id, fill.status, fill.notional_usd,
-            self.get_swing_identity(), fill.symbol, fill.side, order.notional_usd, executions,
+            client_order_id, fill.broker_order_id, fill.status, order.shares,
+            self.get_swing_identity(), fill.symbol, fill.side,
+            order.notional_usd if dollars else None, order.shares, order.price_usd if dollars else None,
+            (Execution(fill.broker_order_id, order.session, order.shares, order.price_usd),),
         )
         self._orders[client_order_id] = snapshot
         return snapshot
@@ -165,9 +201,10 @@ class MockBroker:
         """Only mutate the in-memory order. Keep any partial execution intact."""
         order = self._orders[client_order_id]
         if (order.broker_order_id != broker_order_id or order.identity != self.get_swing_identity()
-                or order.status not in {"submitted", "partially_filled"}):
+                or order.status not in {"new", "locate_completed", "queued", "unconfirmed",
+                                        "confirmed", "partially_filled"}):
             raise ValueError("cannot confirm the mock order to cancel")
-        self._orders[client_order_id] = replace(order, status="canceled")
+        self._orders[client_order_id] = replace(order, status="cancelled")
         self.open_order_ids.discard(client_order_id)
 
     def place_order(self, order: Order) -> Fill:

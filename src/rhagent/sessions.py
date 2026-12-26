@@ -28,3 +28,18 @@ def latest_completed_session(now: datetime) -> date:
     if index < 0:
         raise ValueError("no completed NYSE session available")
     return closes.index[index].date()
+
+
+def in_next_regular_session(now: datetime, decision_day: date) -> bool:
+    """Whether now is inside the first regular session after decision_day."""
+    if now.utcoffset() is None:
+        raise ValueError("session checks need a timezone-aware clock")
+    calendar = xcals.get_calendar("XNYS")
+    schedule = calendar.schedule
+    position = schedule.index.searchsorted(pd.Timestamp(decision_day), side="right")
+    if position >= len(schedule):
+        raise ValueError("no NYSE session after the decision date")
+    bounds = schedule.iloc[position]
+    moment = pd.Timestamp(now).tz_convert("UTC")
+    return bool(pd.Timestamp(bounds["open"]).tz_convert("UTC") <= moment
+                < pd.Timestamp(bounds["close"]).tz_convert("UTC"))
