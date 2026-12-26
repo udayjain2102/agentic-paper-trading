@@ -51,25 +51,32 @@ z-score `z = (close − 20-day mean) / 20-day std`:
 | ---------- | --------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `lookback` | 20                    | rolling window for the z-score mean/std                                                                          |
 | `entry`    | 1.0                   | **enter long** when `z < −1.0` — price ≥ 1σ below its own 20-day mean (a "statistically cheap" dip)              |
-| `exit`     | 0.0                   | **exit to flat** when `z ≥ 0` — price has reverted back to the mean                                              |
+| `exit`     | 0.0                   | **exit to flat** when `z ≥ 0` — price has reverted back to the mean. The conviction gate below usually sells first |
 | hysteresis | −1.0 enter / 0.0 exit | the gap between the two thresholds is a dead-band, so price wobbling around one level doesn't churn the position |
 | direction  | long-only             | short signals are clamped to flat (`clamp_short`); the position is `0` or `+1`                                   |
 
-**There is no per-trade price stop-loss.** Exit is purely mean-reversion: a position
-is held until `z` climbs back to `0`. If price keeps falling (`z` goes *more*
-negative) the position is **held, not cut** — that is the strategy's thesis and also
-its tail risk. The simulated account checks realized losses.
+**There is no per-trade price stop-loss.** On its own, this rule holds a position
+until `z` climbs back to `0`, however far the price falls. The conviction gate below
+often sells earlier, but it reacts to the signal, not to the size of a loss. That is
+the strategy's tail risk. The simulated account checks realized losses.
 The forward calculation has no portfolio kill switch.
 
-**Conviction gate (`overlay.apply_conviction`, applied on the forward path).** Of the raw
-long entries, only the higher-conviction ones are taken: an entry is vetoed unless
-`|signal|` (= `−z`) strictly exceeds the **60th percentile** (`pctile = 0.60`) of that
-symbol's own `|signal|` over the trailing **120 bars** (`window = 120`).
+**Conviction gate (`overlay.apply_conviction`, applied on the forward path).** The gate
+is checked on every bar, not only at entry. A long position is taken, and kept, only
+while `|signal|` (= `|z|`) strictly exceeds the **60th percentile** (`pctile = 0.60`) of
+that symbol's own `|signal|` over the prior **120 bars** (`window = 120`). Bars without
+that much history pass through. So the judged rule mostly sells when the signal fades,
+not when the price has recovered. In `mean_reversion_real` through 2026-12-23, 376 of
+402 sales (94%) came from the gate while the plain rule still held, and the median hold
+was 3 trading days (positions recomputed on 2026-12-26 from the prices saved at
+`paper-state` `2b75d290`).
 
 **Costs and sizing.** The forward curves average per-symbol net returns
 across the universe. The reference notional is $10,000. Cost and fill
 assumptions differ by record. The frozen next-open calculation omits
 overnight exit gaps. The dashboard reports a separate diagnostic correction.
+Prices are adjusted for splits only. Dividends are not counted, in the records
+or in the SPY comparison.
 
 **Simulated account limits** come from `config.yaml`.
 
