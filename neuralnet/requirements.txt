@@ -1,0 +1,6 @@
+torch==2.16.0
+numpy
+pandas
+duckdb
+pyarrow
+pytest

@@ -158,6 +158,24 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
     It showed the first version overstated the matching problem (a calm market
     passes about 11%, not at most 2.5%). Fixed and rerun; figures above are final.
 
+### own_neural_network — validation (development data only; exam sealed)
+
+- Bar: `neuralnet/DESIGN.md`. The final exam (2025-01-01 on) is scored once, for
+  one locked model, after Codex passes the exam bar.
+- Warnings:
+  - 2026-12-22 · delisted companies are missing before about October 2024, so
+    every 2016-2024 figure is biased in a direction we can't be sure of.
+  - 2026-12-22 · learning every quarter did not beat training once (rank
+    correlation 0.0245 vs 0.0283, difference -0.0038 [-0.0109, 0.0031]).
+  - 2026-12-22 · no portfolio rule met its bar. B10 is the only one ahead of the
+    average stock after costs (+1.5% a year, 95% range -3.9% to 7.4%), and it was
+    chosen after seeing B8 and B9 on the same years.
+- Log:
+  - 2026-12-22 · owner · build our own network, keep the NVIDIA agents → spec
+  - 2026-12-22 · Codex · conditional go for development, exam sealed → built
+  - 2026-12-22 · corrected run `f7f0191e`; B7, B8, B9, B10 dropped; 7 of 20
+    recipe changes used; portfolio-rule experiments stopped → validation
+
 ### mean_reversion — forward record, continuity only (not judged)
 
 - Warnings:
