@@ -461,8 +461,20 @@ def test_agent_projections_never_lock_the_outcome(tmp_path, has_returns):
 # robustness: never raises on empty/missing inputs
 # ---------------------------------------------------------------------------
 
-def test_builds_on_empty_journal_missing_bars_and_data(tmp_path):
+@pytest.mark.parametrize("today,title", [
+    ((2027, 2, 1), "Waiting for scored days."),
+    ((2027, 2, 2), "Rule checkpoint due"),
+])
+def test_builds_on_empty_journal_missing_bars_and_data(tmp_path, monkeypatch, today, title):
     mod = _mod()
+
+    # The daily run needs this test to pass on every date, so never use the real clock.
+    class Clock(mod.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(*today, tzinfo=tz)
+
+    monkeypatch.setattr(mod, "datetime", Clock)
     out = tmp_path / "site" / "index.html"
     assert mod.main([
         "--journal-dir", str(tmp_path / "empty-journal"),
@@ -473,7 +485,7 @@ def test_builds_on_empty_journal_missing_bars_and_data(tmp_path):
     html = out.read_text()
     assert "PUBLIC · PAPER ONLY" in html
     assert "Paper-trading records" in html and "Hypothesis pipeline" in html
-    assert 'class="box bad"' in html and "Waiting for scored days." in html
+    assert 'class="box bad"' in html and title in html
     assert 'data-points=' not in html
 
 

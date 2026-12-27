@@ -117,6 +117,16 @@ If the rule fails, neither qualifies. Once a February decision ends collection
 of a required record, [confirm the stop](docs/paper-cron-setup.md#after-february)
 and mark March **unavailable**. Never grade a shortened comparison.
 
+**If the rule's February result is blocked** (added 2026-12-26, no number above
+changed), do what a fail requires. Neither record qualifies, the daily run
+stops, and the conclusion written here is "no evidence of edge, February run
+blocked" with the reason. No later run, rerun or backfill replaces it. This
+cannot hide a pass: the rule's recorded drawdown reached 3.11% on 2026-11-19,
+past criterion 4, and later days cannot undo a maximum. The miss is narrow
+(2.93% if the incomplete prices scored on 2026-09-21 are replaced), but the
+record is frozen as scored. If only the agent is blocked, the rule's own result
+decides. The [stop steps](docs/paper-cron-setup.md#after-february) differ slightly.
+
 **`agent_ctx` (added 2026-09-03, judged on the first scheduled run on or
 after 2027-03-02) passes only if all four hold:**
 
@@ -140,6 +150,13 @@ by NVIDIA) and again on 2026-11-12 (its replacement stopped being served on
 third model through the retry rule, from the same lookahead-free prompt).
 The record is continuous but the decider is not. That is a caveat on the
 agent's result, not a reason to restart its clock.
+
+Two more caveats apply to both agent records, measured on 2026-12-26. Most
+decisions were saved after the market open they are credited with, so most of
+those trades could not have been placed at the assumed price. And almost every
+long or short call matches the direction of the stock's last five days, a
+simple rule that was never run beside them. The figures are under Warnings on
+the [ideas board](docs/ideas.md).
 
 Read the saved judgment from a full source checkout with fetched history.
 These commands leave local paper files in place.

@@ -48,6 +48,9 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
     the gap booked. Codex ruling (owner's meeting chat, 2026-12-04, owner
     present): preserve the frozen series and publish the corrected figure
     alongside it at judgment.
+  - 2026-12-26 · the conviction gate, not a price recovery, makes 94% of the
+    sales (376 of 402), after a median hold of 3 trading days. The record tests
+    the rule plus this gate, not plain mean reversion (`docs/ARCHITECTURE.md`).
 - Log:
   - 2026-07-21 · forward record started (7bp, next-open fills)
   - 2026-09-03 · bar written down
@@ -75,6 +78,17 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
     the gap booked. Codex ruling (owner's meeting chat, 2026-12-04, owner
     present): preserve the frozen series and publish the corrected figure
     alongside it at judgment.
+  - 2026-12-26 · late decisions. Of 107 scored days, 7 had every decision saved
+    before the market open they are credited with, 26 during that session and 74
+    after it closed (save times from `paper-state` history, `2b75d290`). Prompts
+    held only older prices, so nothing looked ahead, but most of these trades
+    could not have been placed at the assumed price. The main cause is GitHub's
+    timer: the last 80 scheduled runs started a median of 6.5 hours after 11:17
+    UTC. Retries and outages add more.
+  - 2026-12-26 · 6,039 of 6,076 long or short decisions (99.4%) match the
+    direction of the stock's 5-day return, one of the four numbers in the
+    prompt. The agent stayed flat 944 times. No plain 5-day momentum record was
+    ever run beside it, so this record cannot show that the model adds anything.
 - Log:
   - 2026-07-24 · forward record started
   - 2026-09-03 · bar written down; first model switch
@@ -100,6 +114,13 @@ Stages: `spec` → `built` → `validation` → `hold-out` / `forward record` �
     the gap booked. Codex ruling (owner's meeting chat, 2026-12-04, owner
     present): preserve the frozen series and publish the corrected figure
     alongside it at judgment.
+  - 2026-12-26 · late decisions. Of 78 scored days, 4 had every decision saved
+    before the market open they are credited with, 22 during that session and 52
+    after it closed (save times from `paper-state` history, `2b75d290`). Prompts
+    held only older prices, so nothing looked ahead, but most of these trades
+    could not have been placed at the assumed price. Same cause as `agent`.
+  - 2026-12-26 · 3,758 of 3,828 long or short decisions (98.2%) match the
+    direction of the stock's 5-day return. Same missing baseline as `agent`.
 - Log:
   - 2026-09-03 · first scored day on `paper-state` (README says started 2026-09-04)
 
