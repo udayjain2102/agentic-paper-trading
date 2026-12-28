@@ -1469,3 +1469,4 @@
 {"broker_order_id": "mock-34deab35c92c4a6ab1827a78febd12c3", "cash_after_usd": 5174.798283852348, "event": "order_placed", "event_id": "beb2e514724e40f6a3ac95c3410a0daa", "notional_usd": 251.70972448418297, "previous_event_id": "602f8f90a93544cfb82eb3d80638db5e", "price": 256.1700134277344, "realized_after_usd": 4.746417378985683, "session": "2026-12-23", "side": "sell", "status": "filled", "symbol": "JNJ", "ts": "2026-12-24T18:00:10.427125+00:00"}
 {"event": "paper_run_end", "n_accepted": 4, "n_orders": 4, "ts": "2026-12-24T18:00:10.435213+00:00"}
 {"event": "paper_run_end", "n_accepted": 0, "n_orders": 0, "ts": "2026-12-25T17:51:16.244144+00:00"}
+{"event": "paper_run_end", "n_accepted": 0, "n_orders": 0, "ts": "2026-12-28T21:31:37.812169+00:00"}
