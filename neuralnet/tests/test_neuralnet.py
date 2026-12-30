@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -15,9 +16,17 @@ import train
 import verdict
 
 
+def need_torch():
+    """Skip only where PyTorch is not installed. A damaged install must still fail."""
+    if importlib.util.find_spec("torch") is None:
+        pytest.skip("PyTorch is not installed")
+    import torch
+    return torch
+
+
 @pytest.fixture
 def cpu(monkeypatch):
-    import torch
+    torch = need_torch()
     torch.set_num_threads(1)
     monkeypatch.setattr(train, "_device", lambda: torch.device("cpu"))
 
@@ -187,7 +196,7 @@ def test_cli_refuses_exam_dates(panel):
 
 
 def test_ic_loss_perfect_score():
-    import torch
+    torch = need_torch()
     import net
     score = torch.tensor([1.0, 2.0, 3.0])
     target = torch.tensor([-0.5, 0.0, 0.5])
@@ -448,7 +457,7 @@ def test_schedule_and_cache(cpu, panel, noise_panel, monkeypatch):
 
 
 def test_mps(panel):
-    import torch
+    torch = need_torch()
     if not torch.backends.mps.is_available():
         pytest.skip("MPS unavailable")
     assert train._device().type == "mps"

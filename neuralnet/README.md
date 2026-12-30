@@ -39,10 +39,12 @@ The baseline samples up to 768 names per training day and replays eight quarters
 ## Test
 
 ```sh
-pytest tests/test_neuralnet.py
+.venv/bin/python -m pytest -rs tests/test_neuralnet.py
 ```
 
 The tests use synthetic panels only; they do not read `data/`.
+
+The 22 tests that need PyTorch are skipped where it is not installed, so a pass there does not cover training. After changing the network, use the command above and check that it lists no test skipped for missing PyTorch.
 
 ## Read results
 
