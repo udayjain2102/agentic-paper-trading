@@ -1,9 +1,30 @@
 {
-  "cash_usd": 5174.798283852348,
-  "date": "2026-12-30",
-  "last_event_id": "beb2e514724e40f6a3ac95c3410a0daa",
-  "positions": {},
+  "cash_usd": 4924.798283852348,
+  "date": "2026-12-31",
+  "last_event_id": "aa64f378f2564225828e0e4244d77440",
+  "positions": {
+    "HD": {
+      "cost_basis_usd": 250.0,
+      "shares": 0.781591982270685
+    }
+  },
   "realized_pnl_today_usd": 0.0,
-  "session_fills": [],
+  "session_fills": [
+    {
+      "broker_order_id": "mock-9528b8b757524541a478fd86a4838825",
+      "cash_after_usd": 4924.798283852348,
+      "event": "order_placed",
+      "event_id": "aa64f378f2564225828e0e4244d77440",
+      "notional_usd": 250,
+      "previous_event_id": "beb2e514724e40f6a3ac95c3410a0daa",
+      "price": 319.8599853515625,
+      "realized_after_usd": 0.0,
+      "session": "2026-12-31",
+      "side": "buy",
+      "status": "filled",
+      "symbol": "HD",
+      "ts": "2027-01-01T19:01:14.498004+00:00"
+    }
+  ],
   "session_rejections": []
 }

@@ -1473,3 +1473,5 @@
 {"event": "paper_run_end", "n_accepted": 0, "n_orders": 0, "ts": "2026-12-29T19:00:29.033956+00:00"}
 {"event": "paper_run_end", "n_accepted": 0, "n_orders": 0, "ts": "2026-12-30T18:36:34.628088+00:00"}
 {"event": "paper_run_end", "n_accepted": 0, "n_orders": 0, "ts": "2026-12-31T18:53:18.465273+00:00"}
+{"broker_order_id": "mock-9528b8b757524541a478fd86a4838825", "cash_after_usd": 4924.798283852348, "event": "order_placed", "event_id": "aa64f378f2564225828e0e4244d77440", "notional_usd": 250, "previous_event_id": "beb2e514724e40f6a3ac95c3410a0daa", "price": 319.8599853515625, "realized_after_usd": 0.0, "session": "2026-12-31", "side": "buy", "status": "filled", "symbol": "HD", "ts": "2027-01-01T19:01:14.498004+00:00"}
+{"event": "paper_run_end", "n_accepted": 1, "n_orders": 1, "ts": "2027-01-01T19:01:14.505626+00:00"}
